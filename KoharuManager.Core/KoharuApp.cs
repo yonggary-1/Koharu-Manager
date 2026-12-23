@@ -1,0 +1,95 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace KoharuManager.Core;
+
+/// <summary>
+/// Koharu 프로그램 끄기·열기와 설정 파일(~/.koharu/config.toml)의 감지기 임곗값.
+/// Koharu는 설정 파일을 켤 때 한 번만 읽는다(2026-12-17 시험: 켠 채로 파일만 0.6 → 0.3으로 바꾸면 15쪽 블록 2개 그대로,
+/// 다시 켜면 6개). 바깥 명령(MCP)에는 설정을 바꾸는 명령이 없다. Koharu 설정 화면에서 바꾸면 바로 쓰이고 이 파일에도 바로 저장되므로,
+/// 다시 스캔은 KoharuUi로 설정 화면을 조작하고 이 파일은 결과 확인에만 쓴다(Close·Open·SetTextThreshold는 지금 쓰지 않음).
+/// </summary>
+public static class KoharuApp
+{
+    public static string ConfigPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".koharu", "config.toml");
+
+    /// <summary>설정 파일의 글자 감지 임곗값(text). 없으면 null.</summary>
+    public static double? TextThreshold()
+    {
+        if (!File.Exists(ConfigPath)) return null;
+        var lines = File.ReadAllLines(ConfigPath);
+        bool inSec = false;
+        foreach (var l in lines)
+        {
+            var t = l.Trim();
+            if (t.StartsWith('[')) { inSec = t == "[pipeline.detector.thresholds]"; continue; }
+            if (inSec && Regex.Match(t, @"^text\s*=\s*([0-9.eE+-]+)") is { Success: true } m
+                && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) return v;
+        }
+        return null;
+    }
+
+    /// <summary>글자 감지 임곗값을 바꿔 쓴다. 바꾸기 전 파일 내용을 돌려준다(되돌릴 때 씀, 파일이 없었으면 null).</summary>
+    public static string? SetTextThreshold(double v)
+    {
+        if (v <= 0 || v >= 1) throw new ArgumentOutOfRangeException(nameof(v), "임곗값은 0과 1 사이여야 함");
+        string? old = File.Exists(ConfigPath) ? File.ReadAllText(ConfigPath) : null;
+        var val = v.ToString("0.###", CultureInfo.InvariantCulture);
+        var lines = (old ?? "").Replace("\r\n", "\n").Split('\n').ToList();
+        int sec = lines.FindIndex(l => l.Trim() == "[pipeline.detector.thresholds]");
+        if (sec < 0)
+        {
+            if (lines.Count > 0 && lines[^1].Length > 0) lines.Add("");
+            lines.Add("[pipeline.detector.thresholds]"); lines.Add($"text = {val}");
+        }
+        else
+        {
+            int i = sec + 1, at = -1;
+            for (; i < lines.Count && !lines[i].TrimStart().StartsWith('['); i++)
+                if (Regex.IsMatch(lines[i].Trim(), @"^text\s*=")) { at = i; break; }
+            if (at >= 0) lines[at] = $"text = {val}";
+            else lines.Insert(sec + 1, $"text = {val}");
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath)!);
+        File.WriteAllText(ConfigPath, string.Join("\n", lines), new UTF8Encoding(false));
+        return old;
+    }
+
+    /// <summary>설정 파일을 SetTextThreshold 전 내용으로 되돌린다.</summary>
+    public static void RestoreConfig(string? old)
+    {
+        if (old == null) { try { File.Delete(ConfigPath); } catch { } return; }
+        File.WriteAllText(ConfigPath, old, new UTF8Encoding(false));
+    }
+
+    /// <summary>창이 있는 Koharu 본 프로세스들(하위 렌더러 등 제외).</summary>
+    static List<Process> Mains() => Process.GetProcessesByName("koharu").Where(p => { try { return p.MainWindowHandle != IntPtr.Zero; } catch { return false; } }).ToList();
+
+    /// <summary>켜진 Koharu의 실행 파일 경로. 꺼져 있으면 null.</summary>
+    public static string? RunningExe()
+    {
+        foreach (var p in Mains()) { try { if (p.MainModule?.FileName is { } f) return f; } catch { } }
+        return null;
+    }
+
+    /// <summary>Koharu에 창 닫기를 보내고 모든 Koharu 프로세스가 꺼지기를 기다린다(억지로 끄지 않음). 안 꺼지면 오류.</summary>
+    public static async Task Close(TimeSpan wait, CancellationToken ct)
+    {
+        foreach (var p in Mains()) { try { p.CloseMainWindow(); } catch { } }
+        var until = DateTime.Now + wait;
+        while (Process.GetProcessesByName("koharu").Length > 0)
+        {
+            if (DateTime.Now > until) throw new InvalidOperationException("Koharu가 꺼지지 않았습니다. Koharu에 저장을 묻는 창 등이 떠 있는지 보고 다시 하세요.");
+            await Task.Delay(300, ct);
+        }
+    }
+
+    /// <summary>Koharu로 프로젝트 파일을 연다.</summary>
+    public static void Open(string exe, string projectFile)
+    {
+        var psi = new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)!, Arguments = "\"" + projectFile + "\"" };
+        Process.Start(psi);
+    }
+}

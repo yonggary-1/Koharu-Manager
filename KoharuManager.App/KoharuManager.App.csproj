@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\KoharuManager.Core\KoharuManager.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Koharu-Manager</AssemblyName>
+    <Product>Koharu Manager</Product>
+    <Version>0.1.0</Version>
+    <Company>yonggary-1</Company>
+    <RootNamespace>KoharuManager.App</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 화면 파일은 실행 파일 옆 ui\로 -->
+    <Content Include="ui\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 설정: 원본이 더 새것일 때만 복사 -->
+    <None Include="settings.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- 모델 실행 라이브러리(onnxruntime)는 실행 파일 안에 넣지 않는다: 45 MB라 실행 파일이 너무 커진다.
+       publish.ps1이 Koharu-Manager-models 폴더(모델 옆)에 두고, FontDna.Engine.UseNativeDir가 거기서 읽는다. -->
+  <Target Name="OrtOutsideBundle" BeforeTargets="_ComputeFilesToBundle">
+    <ItemGroup>
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="'%(Filename)' == 'onnxruntime' Or '%(Filename)' == 'onnxruntime_providers_shared'" ExcludeFromSingleFile="true" />
+      <!-- onnxruntime 패키지에 딸린 링크용 .lib(azure 공급자 22 MB 등)는 실행에 쓰지 않으므로 싣지 않는다 -->
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.lib'" />
+    </ItemGroup>
+  </Target>
+
+</Project>

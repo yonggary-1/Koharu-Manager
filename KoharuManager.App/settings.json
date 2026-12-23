@@ -1,0 +1,11 @@
+{
+  "koharuMcpUrl": "http://127.0.0.1:7878/mcp",
+  "llamaServer": "",
+  "port": 8090,
+  "context": 65536,
+  "parallel": 8,
+  "serverArgs": "-ngl 99 --jinja --reasoning-budget 0 --cache-ram 0",
+  "sourceLanguage": "JA",
+  "targetLanguage": "KO",
+  "models": []
+}

@@ -1,0 +1,129 @@
+:root { --bg:#f6f6f4; --card:#fff; --line:#d8d6cf; --text:#222; --muted:#6b6a65; --accent:#1f6fd1; --accentBg:#e6f0fb; --hit:#fff1b8; --danger:#b3261e; }
+* { box-sizing: border-box; }
+html, body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--text); font: 14px/1.5 "Malgun Gothic", "Segoe UI", sans-serif; }
+button { font:inherit; padding:4px 10px; border:1px solid var(--line); border-radius:6px; background:var(--card); cursor:pointer; }
+button:hover { border-color:#aaa; }
+button:disabled { color:#aaa; cursor:default; }
+button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+button.icon { padding:4px 8px; }
+input, select, textarea { font:inherit; padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+.hide { display:none !important; }
+.muted { color:var(--muted); }
+.grow { flex:1; }
+.sep { width:1px; height:22px; background:var(--line); margin:0 4px; }
+.chk { display:inline-flex; gap:4px; align-items:center; }
+.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+/* 창을 줄여도 가려지지 않게: 몸통은 세로 띠, 윗줄은 넘치면 다음 줄로, 본문은 남은 높이를 채운다 */
+body { display:flex; flex-direction:column; }
+#bar { display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center; padding:6px 10px; background:var(--card); border-bottom:1px solid var(--line); min-height:46px; flex-shrink:0; }
+#nav { display:inline-flex; flex-wrap:wrap; gap:6px; align-items:center; }
+#pageNo { width:64px; text-align:right; }
+.seg button { border-radius:0; margin-left:-1px; }
+.seg button:first-child { border-radius:6px 0 0 6px; }
+.seg button:last-child { border-radius:0 6px 6px 0; }
+.seg button.on { background:var(--accentBg); border-color:var(--accent); color:var(--accent); }
+#find { flex-shrink:0; background:var(--card); border-bottom:1px solid var(--line); padding:4px 10px; max-height:40vh; overflow:auto; }
+.hits { max-height:22vh; overflow:auto; }
+.hit { padding:3px 6px; border-bottom:1px solid #eee; cursor:pointer; display:flex; gap:8px; }
+.hit.cur { background:var(--hit); }
+.hit .where { color:var(--muted); font-size:12px; white-space:nowrap; }
+.hit .after { color:var(--accent); }
+mark { background:var(--hit); }
+#setup { padding:20px; overflow:auto; flex:1; min-height:0; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 20px; max-width:900px; }
+.card h2 { margin:0 0 8px; font-size:18px; font-weight:600; }
+#log { white-space:pre-wrap; font:12px/1.5 Consolas, monospace; color:var(--muted); max-height:40vh; overflow:auto; }
+#pick { display:flex; flex:1; min-height:0; }
+#left { width:50%; overflow:auto; border-right:1px solid var(--line); background:#e9e8e4; }
+#imgWrap { position:relative; margin:8px auto; width:fit-content; }
+#pageImg { display:block; max-width:100%; }
+#boxes { position:absolute; inset:0; }
+.box { position:absolute; border:2px solid rgba(31,111,209,.75); border-radius:3px; cursor:pointer; }
+.box span { position:absolute; left:-2px; top:-20px; background:var(--accent); color:#fff; font-size:12px; padding:0 5px; border-radius:4px; }
+.box.same { border-color:rgba(46,160,67,.9); }   /* 숨긴 번역(모든 모델이 같아 목록에서 숨김): 녹색. 뺀 블록(.skip)은 회색 */
+.box.same span { background:#2ea043; }
+.box.sel { border-color:#e0a100; box-shadow:0 0 0 3px rgba(224,161,0,.35); }
+.box.sel span { background:#e0a100; }
+#right { width:50%; overflow:auto; padding:8px 12px; }
+#pages { width:124px; flex-shrink:0; overflow:auto; border-right:1px solid var(--line); background:var(--card); font-size:13px; }
+#pick.withPages #left, #pick.withPages #right { width:calc(50% - 62px); }
+#pages .pgHead { position:sticky; top:0; background:var(--card); border-bottom:1px solid var(--line); padding:5px 6px; font-weight:bold; color:var(--danger); white-space:nowrap; }
+#pages .pg { display:flex; align-items:center; gap:4px; padding:3px 6px; cursor:pointer; border-bottom:1px solid #eeede8; }
+#pages .pg:hover { background:var(--accentBg); }
+#pages .pg.cur { background:#fff1b8; box-shadow:inset 3px 0 0 #e0a100; }
+#pages .pg input { margin:0; cursor:pointer; }
+#pages .pg b { min-width:22px; text-align:right; }
+#pages .pg.skip b { color:#999; text-decoration:line-through; }
+#pages .pg .off { color:var(--danger); font-weight:bold; font-size:12px; }
+#pages .pg .zero { color:var(--muted); font-size:11px; }
+/* 번역 목록 위 줄: 쪽 번역 안 함(토글 단추)·동일 번역 축소. 목록을 내려도 위에 붙어 있음 */
+#listBar { position:sticky; top:-8px; z-index:2; display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center;
+  margin:-8px -12px 8px; padding:8px 12px; background:var(--bg); border-bottom:1px solid var(--line); }
+button.toggle.pressed { background:#d9d7d0; border-color:#8f8d86; box-shadow:inset 0 2px 4px rgba(0,0,0,.28); color:var(--danger); font-weight:bold; }
+.blk { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:12px; }
+.blk.sel { border-color:#e0a100; box-shadow:0 0 0 2px rgba(224,161,0,.3); }
+.blk .src { color:var(--muted); font-size:16px; margin-bottom:6px; display:flex; gap:8px; align-items:baseline; }
+.blk .src b { color:var(--text); }
+.cand { display:block; width:100%; text-align:left; margin:5px 0; padding:10px 12px; font-size:18px; line-height:1.5; white-space:pre-wrap; }
+.cand .tag { display:inline-block; min-width:22px; font-size:13px; font-weight:600; color:var(--muted); background:#eeede8; border-radius:4px; padding:0 5px; margin-right:10px; text-align:center; vertical-align:2px; }
+.cand.on { border:2px solid var(--accent); background:var(--accentBg); }
+.custom { width:100%; margin-top:5px; padding:8px 12px; font-size:17px; }
+.custom.on { border:2px solid var(--accent); background:var(--accentBg); }
+.same-note { color:var(--muted); font-size:15px; padding:4px 4px; }
+#modal { position:fixed; inset:0; background:rgba(0,0,0,.4); display:flex; align-items:center; justify-content:center; z-index:10; }
+.dlg { background:var(--card); border-radius:12px; padding:16px 20px; min-width:min(420px, 94vw); max-width:94vw; max-height:85vh; overflow:auto; }
+.dlg h3 { margin:0 0 10px; font-size:16px; }
+.dlg img { max-width:75vw; max-height:70vh; display:block; }
+.keys { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:4px 0 10px; }
+.key { background:#eee; border-radius:6px; padding:2px 6px; font-family:Consolas, monospace; }
+.key button { border:none; background:none; padding:0 0 0 4px; color:var(--danger); }
+.err { color:var(--danger); }
+/* 빠진 블록(번역 안 함, 원래 그림 남김) */
+.box.skip { border:2px dashed rgba(150,150,150,.8); }
+.box.added { border-color:rgba(130,80,223,.9); }   /* 넣은 블록: 보라(숨긴 번역의 녹색과 구별) */
+.box.added span { background:#8250df; }
+.box.pend { border:2px dashed #e0a100; background:rgba(224,161,0,.15); pointer-events:none; }   /* 넣기 줄에서 기다리는 상자 */
+.box.pend span { background:#e0a100; }
+.box.small:not(.sel) { border-color:#e5484d; border-width:3px; }   /* 식자가 시작 크기 하한(40) 아래로 줄여 놓은 블록: 빨강 */
+.box.small:not(.sel) span { background:#e5484d; }
+#drawLayer { position:absolute; inset:0; z-index:3; cursor:crosshair; background:rgba(31,111,209,.06); outline:2px dashed rgba(224,161,0,.7); outline-offset:-2px; }
+#drawLayer .rect { position:absolute; border:2px dashed #e0a100; background:rgba(224,161,0,.15); }
+.blk .src .tag.added { color:#6639ba; border-color:#b89cf0; }
+.blk .src .srcBtn, .blk .src .delBtn { font-size:12px; padding:1px 6px; }
+.box.skip span { background:#999; }
+.blk.skip { background:#f3f3f3; }
+.blk .src .tag { font-size:13px; color:#a05a00; border:1px solid #e0b070; border-radius:4px; padding:0 4px; }
+.blk .skipBtn, .blk .dirBtn { font-size:14px; padding:2px 10px; white-space:nowrap; }
+.blk .dirBtn.pressed { background:#d9e7fb; border-color:#1f6fd1; }
+.skipNote { font-size:12px; margin:2px 0 4px; }
+.dlg textarea { display:block; width:100%; box-sizing:border-box; margin:4px 0 10px; min-width:min(560px, 86vw); }
+/* 설정: 번역 모델 고르기 */
+.msel { margin:4px 0 8px; min-width:min(640px, 86vw); }
+.mlist { max-height:38vh; overflow:auto; border:1px solid var(--line); border-radius:8px; margin:4px 0 12px; }
+.mprog { position:sticky; top:0; background:#eeede8; padding:2px 8px; font-weight:600; font-size:12px; }
+.mrow { display:flex; gap:8px; align-items:center; padding:2px 8px; border-bottom:1px solid #eee; }
+.mrow.on { background:var(--accentBg); }
+.mrow button { font-size:12px; padding:1px 8px; }
+#carrotBox { margin:4px 0 12px; }
+.clist { max-height:30vh; overflow:auto; border:1px solid var(--line); border-radius:8px; margin:4px 0; }
+.crow { display:flex; gap:6px; align-items:center; padding:2px 8px; border-bottom:1px solid #eee; font-size:13px; }
+.crow .cname { min-width:12em; }
+.cface { font-size:12px; padding:0 6px; border-radius:6px; cursor:default; }
+.cface.installed { background:#e3f1e3; color:#1d5e1d; }
+.cface.other { background:#f6efd9; color:#6b5512; }
+.cface.missing { background:#f6e1e1; color:#8a1f1f; }
+.cnote { margin-top:4px; color:#1d4e7a; }
+/* 윗줄: 단추·체크 글이 두 줄로 꺾이지 않게, 긴 상태 글과 프로젝트 글은 줄여 보인다 */
+#bar button, #bar .chk, #pageCount { white-space:nowrap; flex-shrink:0; }
+#bar #status, #bar #proj { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:0 1 auto; }
+#bar .seg { display:inline-flex; flex-shrink:0; }
+#bar #outGroup { display:inline-flex; gap:8px; align-items:center; flex-shrink:0; }   /* 내보내기·반영·저장 방식은 한 줄에 함께 */
+#bar #exportMode { gap:8px; align-items:center; white-space:nowrap; }
+#bar #exportMode label { display:inline-flex; align-items:center; gap:3px; cursor:pointer; }
+#bar #status { min-width:120px; }
+/* 좁은 창: 그림과 고르기 목록을 위아래로 */
+@media (max-width: 760px) { #pick { flex-direction:column; } #left, #right { width:100%; flex:1; min-height:0; } #left { border-right:none; border-bottom:1px solid var(--line); } }
+button.primary:disabled { background:#a9c2e4; border-color:#a9c2e4; color:#fff; cursor:default; }
+.legend { display:flex; flex-wrap:wrap; gap:4px 16px; font-size:14px; color:var(--muted); padding:2px 4px 10px; }
+.legend b { display:inline-block; min-width:22px; text-align:center; background:#eeede8; border-radius:4px; color:var(--text); margin-right:4px; }
+@media (max-width: 760px) { #pick.withPages #left, #pick.withPages #right { width:100%; } #pages { width:100%; max-height:120px; border-right:none; border-bottom:1px solid var(--line); } }
