@@ -9,7 +9,7 @@ namespace KoharuManager.Core;
 /// Koharu 프로그램 끄기·열기와 설정 파일(~/.koharu/config.toml)의 감지기 임곗값.
 /// Koharu는 설정 파일을 켤 때 한 번만 읽는다(2026-12-17 시험: 켠 채로 파일만 0.6 → 0.3으로 바꾸면 15쪽 블록 2개 그대로,
 /// 다시 켜면 6개). 바깥 명령(MCP)에는 설정을 바꾸는 명령이 없다. Koharu 설정 화면에서 바꾸면 바로 쓰이고 이 파일에도 바로 저장되므로,
-/// 다시 스캔은 KoharuUi로 설정 화면을 조작하고 이 파일은 결과 확인에만 쓴다(Close·Open·SetTextThreshold는 지금 쓰지 않음).
+/// 다시 스캔은 KoharuUi로 설정 화면을 조작하고 이 파일은 결과 확인에만 쓴다(SetTextThreshold는 지금 쓰지 않음). Close·Open은 배치 실행(Batch)이 쓴다.
 /// [코하루 연결]은 Koharu가 꺼져 있으면 EnsureRunning으로 켠다(사용자 지시 2026-12-24).
 /// </summary>
 public static class KoharuApp
@@ -75,13 +75,17 @@ public static class KoharuApp
         return null;
     }
 
-    /// <summary>Koharu에 창 닫기를 보내고 모든 Koharu 프로세스가 꺼지기를 기다린다(억지로 끄지 않음). 안 꺼지면 오류.</summary>
+    /// <summary>
+    /// Koharu에 창 닫기를 보내고 모든 Koharu 프로세스가 꺼지기를 기다린다(억지로 끄지 않음). 안 꺼지면 오류.
+    /// 윈도가 알려 주는 "주 창"은 따로 뜬 "Koharu pet" 창일 수 있고, 그 창에 닫기를 보내면 꺼지지 않는다(0.128.0에서 확인, 2026-12-24). 그래서 본 창을 찾아 보낸다.
+    /// </summary>
     public static async Task Close(TimeSpan wait, CancellationToken ct)
     {
-        foreach (var p in Mains()) { try { p.CloseMainWindow(); } catch { } }
-        var until = DateTime.Now + wait;
+        var until = DateTime.Now + wait; var sent = IntPtr.Zero;
         while (Process.GetProcessesByName("koharu").Length > 0)
         {
+            var h = KoharuUi.MainWindow();   // 막 켜지는 중이면 창이 늦게 뜬다
+            if (h != IntPtr.Zero && h != sent) { KoharuUi.CloseWindow(h); sent = h; }
             if (DateTime.Now > until) throw new InvalidOperationException("Koharu가 꺼지지 않았습니다. Koharu에 저장을 묻는 창 등이 떠 있는지 보고 다시 하세요.");
             await Task.Delay(300, ct);
         }
@@ -90,9 +94,10 @@ public static class KoharuApp
     /// <summary>
     /// Koharu에 연결한다. 꺼져 있으면 exe를 켜고 연결될 때까지 기다린다. 새로 켰으면 true.
     /// 이미 켜져 있으면(막 켜지는 중일 수 있음) 잠깐만 기다리고, 끝내 연결되지 않으면 오류. Koharu를 두 번 켜지 않는다.
+    /// file을 주면 새로 켤 때 그 파일을 넘긴다.
     /// </summary>
     public static async Task<bool> EnsureRunning(string exe, KoharuClient k, Action<string>? say, CancellationToken ct,
-        int startWaitSec = 120, int runningWaitSec = 20)
+        int startWaitSec = 120, int runningWaitSec = 20, string? file = null)
     {
         async Task<bool> Try()
         {
@@ -105,7 +110,7 @@ public static class KoharuApp
         {
             if (!File.Exists(exe)) throw new InvalidOperationException($"Koharu 실행 파일이 없습니다: {exe}");
             say?.Invoke("Koharu를 켜는 중");
-            try { using var p = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)! }); }
+            try { using var p = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)!, Arguments = file == null ? "" : "\"" + file + "\"" }); }
             catch (System.ComponentModel.Win32Exception e) { throw new InvalidOperationException("Koharu를 켜지 못했습니다: " + e.Message); }
             started = true;
         }
@@ -123,7 +128,7 @@ public static class KoharuApp
         }
     }
 
-    static bool IsRunning()
+    public static bool IsRunning()
     {
         var ps = Process.GetProcessesByName("koharu");
         foreach (var p in ps) p.Dispose();

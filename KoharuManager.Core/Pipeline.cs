@@ -13,7 +13,9 @@ public sealed class Pipeline
 
     /// <summary>진행 알림(단계 이름, 내용).</summary>
     public event Action<string, string>? Progress;
-    void Say(string stage, string msg) => Progress?.Invoke(stage, msg);
+    void Say(string stage, string msg) => Progress?.Invoke(stage, Prefix + msg);
+    /// <summary>진행 알림 앞에 붙일 글(배치 실행의 몇 번째 파일인지).</summary>
+    public string Prefix { get; set; } = "";
 
     /// <summary>설정과 프로젝트별 작업을 둔 데이터 파일.</summary>
     public DataStore Store { get; }
@@ -53,7 +55,7 @@ public sealed class Pipeline
             : held.FirstOrDefault(h => FindProjectFile(Path.GetDirectoryName(h)!, rec.KoharuId) is { } f && string.Equals(f, h, StringComparison.OrdinalIgnoreCase))
               ?? FindProjectFile(ProjectsDir, rec.KoharuId) ?? (System.IO.File.Exists(rec.File) ? rec.File : null);
         if (file != null) { rec.File = file; rec.Name = Path.GetFileNameWithoutExtension(file); }
-        if (rec.Name.Length == 0) rec.Name = "Koharu 프로젝트 " + (p.Key.Length > 8 ? p.Key[..8] : p.Key);
+        if (rec.Name.Length == 0) rec.Name = "작업 " + (p.Key.Length > 8 ? p.Key[..8] : p.Key);
         return rec;
     }
 
@@ -112,18 +114,18 @@ public sealed class Pipeline
         {
             try { await K.Init(ct); p = await Koharu.Summary(K, ct); }   // Koharu를 다시 켜 연결 번호가 바뀐 경우
             catch (Exception e2) when (e2 is not OperationCanceledException)
-            { throw new InvalidOperationException("Koharu에 연결할 수 없습니다. Koharu를 켜고 프로젝트를 연 뒤 다시 하세요. (" + e2.Message + ")"); }
+            { throw new InvalidOperationException("Koharu에 연결할 수 없습니다. 코하루를 켜고 작업을 연 뒤 다시 하세요. (" + e2.Message + ")"); }
         }
         if (p.Key == mine) return;
-        var other = p.Pages == 0 ? "열린 프로젝트 없음" : $"「{RecordFor(p).Name}」";
-        throw new InvalidOperationException($"Koharu에 다른 프로젝트({other})가 열려 있어 멈췄습니다. "
-            + $"Koharu에서 「{Record?.Name}」을 다시 열거나, [프로젝트 닫기]를 누른 뒤 [코하루 연결]을 눌러 바꾸세요.");
+        var other = p.Pages == 0 ? "열린 작업 없음" : $"「{RecordFor(p).Name}」";
+        throw new InvalidOperationException($"코하루에 다른 작업({other})이 열려 있어 멈췄습니다. "
+            + $"Koharu에서 「{Record?.Name}」을 다시 열거나, [작업 닫기]를 누른 뒤 [코하루 연결]을 눌러 바꾸세요.");
     }
 
-    Session Need => Session ?? throw new InvalidOperationException("먼저 Koharu 프로젝트를 읽어야 함");
+    Session Need => Session ?? throw new InvalidOperationException("먼저 작업을 열어야 함");
 
     /// <summary>Koharu 없이 데이터 파일의 작업만 연다(점검용).</summary>
-    public void OpenSession(string key) => Session = Session.TryLoad(Store, key) ?? throw new InvalidOperationException("데이터 파일에 없는 프로젝트: " + key);
+    public void OpenSession(string key) => Session = Session.TryLoad(Store, key) ?? throw new InvalidOperationException("데이터 파일에 없는 작업: " + key);
 
     /// <summary>글자 찾기와 OCR을 프로젝트 전체에 돌린다(이미 있던 블록은 바뀐다).</summary>
     public async Task RunOcr(CancellationToken ct)
@@ -137,7 +139,7 @@ public sealed class Pipeline
     /// <summary>쪽·블록·원문을 읽고 원본 그림을 받는다. 번역 전 상태로 세션을 새로 만든다.</summary>
     public async Task ReadBlocks(CancellationToken ct)
     {
-        var p = Project ?? throw new InvalidOperationException("프로젝트를 먼저 읽어야 함");
+        var p = Project ?? throw new InvalidOperationException("작업을 먼저 열어야 함");
         var data = new SessionData { ProjectKey = p.Key, Created = DateTime.Now.ToString("s"), Models = S.Models.Select(m => m.Name).ToList(), Stage = "ocr" };
         for (int i = 0; i < p.PageList.Count; i++)
         {
@@ -443,7 +445,7 @@ public sealed class Pipeline
     {
         var d = Need.Data;
         var file = Record?.File ?? "";
-        if (!System.IO.File.Exists(file)) throw new InvalidOperationException("Koharu 프로젝트 파일을 찾지 못했습니다. [코하루 연결]을 한 번 누른 뒤 다시 하세요.");
+        if (!System.IO.File.Exists(file)) throw new InvalidOperationException("코하루의 작업 파일(.khr)을 찾지 못했습니다. [코하루 연결]을 한 번 누른 뒤 다시 하세요.");
         if (threshold <= 0 || threshold >= 1) throw new InvalidOperationException("임곗값은 0과 1 사이로 넣으세요");
         var pages = (pageIndexes ?? Enumerable.Range(0, d.Pages.Count).ToList()).Where(i => i >= 0 && i < d.Pages.Count).Distinct().ToList();
         if (pages.Count == 0) throw new InvalidOperationException("다시 스캔할 쪽이 없습니다");
@@ -463,8 +465,8 @@ public sealed class Pipeline
         var bytes = KhrImages.Read(copy, hash.Values);
         foreach (var sfx in new[] { "", "-wal", "-shm" }) { try { System.IO.File.Delete(copy + sfx); } catch { } }
         var lost = pages.Where(i => !bytes.ContainsKey(hash[i])).ToList();
-        if (lost.Count > 0) throw new InvalidOperationException("프로젝트 파일에서 원본 그림을 찾지 못한 쪽: " + string.Join(", ", lost.Select(i => i + 1))
-            + ". Koharu에서 프로젝트를 저장한 뒤 다시 하세요");
+        if (lost.Count > 0) throw new InvalidOperationException("작업 파일에서 원본 그림을 찾지 못한 쪽: " + string.Join(", ", lost.Select(i => i + 1))
+            + ". 코하루에서 작업을 다시 연 뒤 다시 하세요");
         // 원본 그림은 따로 폴더에 쪽 순서대로 이름을 붙여 둔다(Koharu import는 폴더 안 파일을 이름 순서로 넣는다)
         var imgDir = Path.Combine(dir, "pages");
         Directory.CreateDirectory(imgDir);
@@ -543,7 +545,7 @@ public sealed class Pipeline
                         ["ops"] = new JsonArray(rm.Select(id => (JsonNode)new JsonObject { ["op"] = "remove_page", ["page"] = id }).ToArray()),
                     }, 120, back.Token);
                 }
-                catch (Exception e) { warn = $"임시 쪽 {rm.Count}개를 지우지 못했습니다(프로젝트 끝에 있음, Koharu에서 지우세요): {e.Message}"; }
+                catch (Exception e) { warn = $"임시 쪽 {rm.Count}개를 지우지 못했습니다(작업 끝에 있음, Koharu에서 지우세요): {e.Message}"; }
             }
             if (!KoharuUiSame(KoharuApp.TextThreshold(), old))
             {
@@ -608,7 +610,7 @@ public sealed class Pipeline
                 if (p.Key == key) return;
             }
             catch (Exception e) when (e is not OperationCanceledException) { }
-            if (DateTime.Now > until) throw new InvalidOperationException("Koharu가 3분 안에 프로젝트를 열지 못했습니다");
+            if (DateTime.Now > until) throw new InvalidOperationException("코하루가 3분 안에 작업을 열지 못했습니다");
             await Task.Delay(1000, ct);
         }
     }
@@ -683,7 +685,7 @@ public sealed class Pipeline
         await K.RunAndWait(target, new[] { "inpaint" }, p => Say(tag, $"글자 지우기(넣은 블록 #{b.No}) {p}"), ct);
     }
 
-    void CheckModels()
+    public void CheckModels()
     {
         if (S.Models.Count == 0) throw new InvalidOperationException("설정에서 번역 모델을 고르세요");
         foreach (var m in S.Models)
@@ -707,6 +709,8 @@ public sealed class Pipeline
         var tr = new Translator(S);
         Say("translate", "Koharu 모델 내리기");
         try { await K.CallText("unload", new JsonObject(), 120, ct); } catch { }
+        // 이 작업이 든 프로젝트가 있으면 그 메모·용어집·이름도 함께 쓴다(사용자 지시 2026-12-24)
+        var (memo, glossary, names) = Groups.Merge(Groups.Of(Store, Need.Key), d.Memo, d.Glossary);
         var engLines = todo.Select(b => new Engine.Line(Translator.ToLine(b.Source), b.Page)).ToList();
         var results = new List<List<string>>();
         for (int m = 0; m < S.Models.Count; m++)
@@ -721,7 +725,7 @@ public sealed class Pipeline
                 server = await tr.StartServer(model, Path.Combine(dir, "llama-server.log"), ct);
                 var sw = Stopwatch.StartNew();
                 Action<string> prog = p => Say("translate", $"[{m + 1}/{S.Models.Count}] {model.Name}: 번역 {p}");
-                var outLines = await new Engine(S) { Memo = d.Memo, WorkGlossary = d.Glossary }.Translate(engLines, Path.Combine(dir, "own"), prog, ct, full ? null : need);
+                var outLines = await new Engine(S) { Memo = memo, WorkGlossary = glossary, SeedNames = names }.Translate(engLines, Path.Combine(dir, "own"), prog, ct, full ? null : need);
                 results.Add(outLines);
                 Say("translate", $"[{m + 1}/{S.Models.Count}] {model.Name}: 끝 {sw.Elapsed.TotalSeconds:F0}초");
             }
@@ -736,6 +740,9 @@ public sealed class Pipeline
         d.Stage = "translated";
         Need.Save();
     }
+
+    /// <summary>마지막 번역에서 첫 모델이 정한 이름 표기.</summary>
+    public Dictionary<string, string> LastNames() => Engine.LoadNames(Path.Combine(Need.Dir, "runs", "1", "own")) ?? new();
 
     /// <summary>한 쪽의 선택을 Koharu에 써 넣고 그린 모습을 받는다. 그림 파일 이름.</summary>
     public async Task<string> PreviewPage(int pageIndex, CancellationToken ct)
@@ -1475,7 +1482,7 @@ public sealed class Pipeline
     /// <summary>destRoot\프로젝트 이름+ext, 같은 이름의 폴더나 파일이 있으면 destRoot\프로젝트 이름_yyyy-MM-dd_HH-mm-ss+ext.</summary>
     public static string ExportTarget(string destRoot, string projectsDir, string id, string ext)
     {
-        var name = SafeName(FindProjectName(projectsDir, id) ?? "") is { Length: > 0 } nm ? nm : "Koharu 프로젝트 " + (id.Length > 8 ? id[..8] : id);
+        var name = SafeName(FindProjectName(projectsDir, id) ?? "") is { Length: > 0 } nm ? nm : "작업 " + (id.Length > 8 ? id[..8] : id);
         var path = Path.Combine(destRoot, name + ext);
         if (Directory.Exists(path) || File.Exists(path)) path = Path.Combine(destRoot, $"{name}_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{ext}");
         return path;
@@ -1555,5 +1562,5 @@ public sealed class Pipeline
 /// <summary>Koharu에 연결됐지만 열린 프로젝트가 없거나 쪽이 없다.</summary>
 public sealed class NoProjectException : InvalidOperationException
 {
-    public NoProjectException() : base("Koharu에 열린 프로젝트가 없거나 쪽이 없습니다") { }
+    public NoProjectException() : base("코하루에 열린 작업이 없거나 쪽이 없습니다") { }
 }

@@ -67,6 +67,8 @@ public sealed class Engine
     /// <summary>작품 메모와 작품 용어집(세션에 적힌 것). Translate 전에 넣는다.</summary>
     public string Memo { get; set; } = "";
     public List<GlossEntry> WorkGlossary { get; set; } = new();
+    /// <summary>같은 프로젝트의 앞 파일에서 정한 이름 표기. 용어집에 없는 것만 쓰고, 빠져도 다시 묻지 않는다.</summary>
+    public List<GlossEntry> SeedNames { get; set; } = new();
 
     /// <summary>사용자 용어집 가운데 원문에 들었는데 번역어가 빠진 것.</summary>
     string? MissingTerm(string src, string dst)
@@ -86,6 +88,8 @@ public sealed class Engine
         _extra = string.Join("\n", parts.Where(p => p.Length > 0));
         _glossary = WorkGlossary.Where(g => g.Src.Length > 0 && g.Dst.Length > 0)
             .Select(g => new GlossaryItem(g.Src, g.Dst, g.Info, true)).ToList();
+        foreach (var g in SeedNames)
+            if (g.Src.Length > 0 && g.Dst.Length > 0 && !_glossary.Any(x => x.Src == g.Src)) _glossary.Add(new(g.Src, g.Dst, "이름"));
         if (string.IsNullOrWhiteSpace(_s.GlossaryFile) || !File.Exists(_s.GlossaryFile)) return;
         if (JsonNode.Parse(File.ReadAllText(_s.GlossaryFile)) is not JsonArray arr) return;
         foreach (var g in arr)
@@ -142,7 +146,7 @@ public sealed class Engine
     }
 
     /// <summary>지난 번역에서 정한 이름(names.json의 names). 없으면 null.</summary>
-    static Dictionary<string, string>? LoadNames(string dir)
+    public static Dictionary<string, string>? LoadNames(string dir)
     {
         try
         {

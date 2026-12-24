@@ -13,6 +13,7 @@ function call(cmd, args = {}) {
 window.chrome.webview.addEventListener('message', (e) => {
   const m = e.data;
   if (m.event === 'progress') { if (st.busy) $('status').textContent = m.msg; log(m.msg); return; }
+  if (m.event === 'group') { onGroup(m.group); return; }
   const p = pending.get(m.id);
   if (!p) return;
   pending.delete(m.id);
@@ -25,8 +26,8 @@ const st = {
   blocksByPage: [], blockById: new Map(),
 };
 
-// 메시지(사용자 지시 2026-12-24: 버튼 줄에 넣지 않고 창으로 띄운다)
-// setStatus: 오류는 확인 창, 진행 중이면 진행 창의 글, 그 밖은 잠깐 떴다 사라지는 알림(stay면 다음 알림까지 남김)
+// 진행 상황·메시지·그 버튼은 창 오른쪽 아래 작은 창(#foot) 하나에 모은다(사용자 지시 2026-12-24). 화면을 덮거나 키 입력을 가로채지 않는다
+// setStatus: 오류는 [확인]을 누를 때까지, 진행 중이면 진행 상황의 글, 그 밖은 잠깐 떴다 사라지는 알림(stay면 다음 알림까지 남김)
 let noteTimer = null;
 function setStatus(t, err, stay) {
   if (err) { popup('알림', t, true); return; }
@@ -35,18 +36,24 @@ function setStatus(t, err, stay) {
   $('note').textContent = t || ''; $('note').classList.toggle('hide', !t);
   if (t && !stay) noteTimer = setTimeout(() => $('note').classList.add('hide'), 4000);
 }
-// 결과·오류 창: [확인]·Enter·Esc로 닫는다. 이미 떠 있으면 아래에 이어 적는다
-let msgBack = null;
-function popup(title, text, err) {
+// 결과·오류: [확인]이나 Esc로 닫는다. 결과는 10초 뒤 저절로 닫히고(마우스를 올려 둔 동안은 남김), 오류와 stay(꼭 봐야 하는 것)는 남는다.
+// 이미 떠 있으면 아래에 이어 적는다
+const MSG_WAIT = 10000;
+let msgTimer = null, msgStay = false;
+function popup(title, text, err, stay) {
   const lines = String(text || '').split(/ · |\n+/).filter((x) => x).map((x) => `<div>${esc(x)}</div>`).join('');
-  if (msgOpen()) { if (!$('msgBody').innerHTML.includes(lines)) $('msgBody').innerHTML += lines; if (err) $('msgBody').classList.add('err'); return; }
-  $('msgTitle').textContent = title; $('msgBody').innerHTML = lines; $('msgBody').classList.toggle('err', !!err);
-  setStatus('');
-  msgBack = document.activeElement;
-  $('msg').classList.remove('hide'); $('msgOk').focus();
+  if (msgOpen()) { if (!$('msgBody').innerHTML.includes(lines)) $('msgBody').innerHTML += lines; if (err) $('msgBody').classList.add('err'); }
+  else {
+    $('msgTitle').textContent = title; $('msgBody').innerHTML = lines; $('msgBody').classList.toggle('err', !!err);
+    setStatus(''); msgStay = false;
+    $('msg').classList.remove('hide');
+  }
+  msgStay = msgStay || !!err || !!stay;
+  armMsg();
 }
 const msgOpen = () => !$('msg').classList.contains('hide');
-function closeMsg() { $('msg').classList.add('hide'); if (msgBack && msgBack.isConnected) msgBack.focus(); msgBack = null; }
+function armMsg() { clearTimeout(msgTimer); if (msgOpen() && !msgStay) msgTimer = setTimeout(() => { if (!$('msg').matches(':hover')) closeMsg(); else armMsg(); }, MSG_WAIT); }
+function closeMsg() { clearTimeout(msgTimer); $('msg').classList.add('hide'); }
 // 진행 창: 금방 끝나는 일에는 띄우지 않는다
 let workTimer = null;
 function showWork(label) {
@@ -94,16 +101,21 @@ async function connect() {
   let r;
   try { r = await run('코하루 연결', 'connect'); } catch { return; }
   if (r.noProject) {
-    popup('코하루 연결', (r.started ? '코하루를 켰습니다.' : '코하루에 연결했습니다. 열린 프로젝트가 없습니다.') + '\n코하루에서 프로젝트를 연 뒤 [코하루 연결]을 다시 누르세요.');
+    popup('코하루 연결', (r.started ? '코하루를 켰습니다.' : '코하루에 연결했습니다. 열린 작업이 없습니다.') + '\n코하루에서 작업(코하루 프로젝트)을 연 뒤 [코하루 연결]을 다시 누르세요.', false, true);
     return;
   }
+  await showOpened(r);
+}
+
+// 연 작업을 화면에 보인다([코하루 연결], 프로젝트의 [열기])
+async function showOpened(r) {
   showProjectBtns(true);
-  $('proj').textContent = `「${r.name}」 · Koharu ${r.koharu || ''} · ${r.pages}쪽 · 블록 ${r.blocks}개 · 번역됨 ${r.translated}`;
+  $('proj').textContent = `${r.group ? r.group + ' › ' : ''}「${r.name}」 · Koharu ${r.koharu || ''} · ${r.pages}쪽 · 블록 ${r.blocks}개 · 번역됨 ${r.translated}`;
   $('proj').title = r.file || '';
   $('setupInfo').textContent = r.stage === 'translated'
-    ? `이 프로젝트는 이미 번역 후보가 있습니다(${r.models.join(', ')}). 이어서 고르거나 다시 준비할 수 있습니다.`
+    ? `이 작업은 이미 번역 후보가 있습니다(${r.models.join(', ')}). 이어서 고르거나 다시 준비할 수 있습니다.`
     : r.sessionBlocks > 0 ? '원문을 읽어 둔 상태입니다. [일괄 번역]을 누르세요.'
-    : r.blocks === 0 ? '아직 글자 찾기·OCR 전인 프로젝트입니다. [일괄 번역]을 누르면 OCR부터 합니다.'
+    : r.blocks === 0 ? '아직 글자 찾기·OCR 전인 작업입니다. [일괄 번역]을 누르면 OCR부터 합니다.'
     : '[일괄 번역]을 누르면 원문을 읽고 번역합니다.';
   $('btnTranslate').disabled = false;
   $('btnRefresh').classList.toggle('hide', !(r.sessionBlocks > 0));
@@ -131,21 +143,160 @@ async function translateAll() {
   if (r && r.warning) popup('일괄 번역', r.warning, true);
 }
 
-// 프로젝트 닫기: 작업을 저장하고 처음 화면으로 돌아간다. Koharu는 건드리지 않는다
+// 파일 하나만 번역(사용자 지시 2026-12-24): 코하루에 작업을 만들고 번역한 뒤 고르기 화면을 연다. 반영은 고른 뒤 사용자가 한다
+async function translateOne() {
+  if (st.busy) { popup('파일 하나 번역', '다른 작업이 진행 중입니다. 끝나거나 멈춘 뒤 다시 하세요', true); return; }
+  let f;
+  try { f = await call('pickOne'); } catch (e) { setStatus(e.message, true); return; }
+  if (!f) return;   // 고르기를 취소함
+  if (f.running && !confirm('코하루를 껐다 켜서 이 파일의 작업을 새로 만듭니다.\n\n진행할까요?')) return;
+  showClosed();
+  let r;
+  try { r = await run('파일 하나 번역', 'oneRun', { path: f.path }); } catch { return; }
+  await showOpened(r);
+  if (r.existed) popup('파일 하나 번역', `코하루에 같은 이름의 작업 「${r.name}」이 이미 있어, 새로 만들지 않고 그 작업을 열었습니다.`, false, true);
+  else if (r.warning) popup('파일 하나 번역', r.warning, true);
+}
+
+// 작업 닫기: 작업을 저장하고 처음 화면으로 돌아간다. Koharu는 건드리지 않는다
 async function closeProject() {
-  if (st.busy) { popup('프로젝트 닫기', '다른 작업이 진행 중입니다. 끝나거나 멈춘 뒤 닫으세요', true); return; }
+  if (st.busy) { popup('작업 닫기', '다른 작업이 진행 중입니다. 끝나거나 멈춘 뒤 닫으세요', true); return; }
   if (modalOpen()) return;
   let name;
   try {
     await flushTyping();
     if (st.data) await call('save', { page: st.page });
     name = await call('closeProject');
-  } catch (e) { popup('프로젝트 닫기', e.message, true); return; }
+  } catch (e) { popup('작업 닫기', e.message, true); return; }
+  showClosed();
+  setStatus(`「${name}」 작업을 저장하고 닫았습니다`);
+}
+function showClosed() {
   clearTimeout(pageSaveTimer); clearTimeout(st.trTimer); st.trTimer = null; st.trWant = false;
   clearView(); showProjectBtns(false);
   $('proj').textContent = ''; $('proj').title = ''; $('setupInfo').textContent = ''; $('btnTranslate').disabled = true;
   for (const id of ['btnRefresh', 'btnToPick', 'btnWork', 'btnReset']) $(id).classList.add('hide');
-  setStatus(`「${name}」 작업을 저장하고 닫았습니다`);
+  loadGroups();
+}
+
+// ---------- 프로젝트: 여러 파일을 묶어 차례로 번역하고 메모·용어집을 함께 쓴다(사용자 지시 2026-12-24) ----------
+async function loadGroups() {
+  let list;
+  try { list = await call('groups'); } catch (e) { setStatus(e.message, true); return; }
+  $('groups').innerHTML = list.length ? '' : '<div class="muted">아직 프로젝트가 없습니다.</div>';
+  for (const g of list) {
+    const el = document.createElement('div'); el.className = 'grow1'; el.dataset.id = g.id;
+    el.innerHTML = `<b>${esc(g.name)}</b><span class="muted">${g.total ? `파일 ${g.total}개 중 ${g.done}개 끝남` : '파일 없음'}</span><button>열기</button>`;
+    el.querySelector('button').onclick = () => openGroup(g.id);
+    $('groups').append(el);
+  }
+}
+async function newGroup() { try { const g = await call('groupNew', {}); await loadGroups(); showGroup(g); $('gName').select(); } catch (e) { setStatus(e.message, true); } }
+async function openGroup(id) { try { showGroup(await call('group', { id })); } catch (e) { setStatus(e.message, true); loadGroups(); } }
+
+const KIND = { folder: '폴더', archive: '압축', pdf: 'PDF', image: '그림' };
+const groupOpen = (id) => st.group && modalOpen() && $('gItems') && (!id || st.group.id === id);
+function showGroup(g) {
+  openModal(`<div class="group">
+    <div class="row"><input id="gName" maxlength="120" title="프로젝트 이름"><span id="gCount" class="muted"></span></div>
+    <div class="row"><button id="gFolder" title="그림이 든 폴더는 작업 하나가 됩니다. 폴더 안의 압축 파일·PDF와 아래 폴더는 하나씩 따로 작업이 됩니다">폴더 추가</button>
+      <button id="gFiles" title="zip·cbz·rar·cbr·pdf·그림. 고른 파일마다 작업 하나가 됩니다">파일 추가</button></div>
+    <div id="gItems"></div>
+    <div class="gcols">
+      <label><b>용어집</b> <span class="muted">모든 파일에 씁니다. 한 줄에 하나: 원문 → 번역어 (설명)</span> <span id="gGlossN" class="muted"></span><textarea id="gGloss" rows="7" spellcheck="false"></textarea></label>
+      <label><b>메모</b> <span class="muted">모든 파일에 쓰는 화자·관계·말투</span><textarea id="gMemo" rows="7" spellcheck="false"></textarea></label>
+    </div>
+    <label class="chk" title="파일 하나를 번역하며 정한 이름 표기를 모아, 다음 파일에도 같은 표기를 쓰게 합니다. 용어집에 있는 말은 용어집을 따릅니다"><input id="gCollect" type="checkbox"> 번역하며 정한 이름을 모아 다음 파일에도 쓰기</label>
+    <textarea id="gNames" rows="3" spellcheck="false" placeholder="아직 모은 이름이 없습니다. 잘못된 표기는 여기서 고치거나 지우세요"></textarea>
+    <div class="row"><button id="gDrop">프로젝트 삭제</button><span class="grow"></span>
+      <label class="chk" title="용어집을 바꾼 뒤 끝난 파일에도 넣을 때 켭니다. 그 파일에서 고른 것·직접 고친 글은 지워집니다"><input id="gRedo" type="checkbox"> 끝난 파일도 다시 번역</label>
+      <button id="gRun" class="primary">배치 실행</button><button id="gClose">닫기</button></div></div>`);
+  st.group = g;
+  $('gName').value = g.name; $('gGloss').value = g.glossary; $('gMemo').value = g.memo; $('gNames').value = g.names; $('gCollect').checked = g.collect;
+  for (const id of ['gName', 'gGloss', 'gMemo', 'gNames', 'gCollect']) $(id).onchange = saveGroup;   // 고치면 바로 저장
+  $('gRedo').onchange = renderGroup;
+  $('gFolder').onclick = () => addToGroup('groupAddFolder');
+  $('gFiles').onclick = () => addToGroup('groupAddFiles');
+  $('gRun').onclick = runGroup;
+  $('gClose').onclick = closeModal;
+  $('gDrop').onclick = async () => {
+    if (!confirm(`프로젝트 「${st.group.name}」을 지웁니다.\n\n지워지는 것: 파일 목록, 메모, 용어집, 모은 이름\n남는 것: 원본 파일, 코하루에 만든 작업과 그 번역\n\n진행할까요?`)) return;
+    try { await call('groupDrop', { id: st.group.id }); } catch (e) { setStatus(e.message, true); return; }
+    closeModal(); loadGroups();
+  };
+  renderGroup();
+}
+// 파일 목록·버튼만 다시 그린다(치던 글은 건드리지 않음)
+function renderGroup() {
+  const g = st.group, busy = st.busy, redo = $('gRedo').checked;
+  const state = (i) => ({ done: i.stale ? '끝남 · 용어집 바뀜' : '끝남', running: '번역 중', failed: '실패', stopped: '멈춤' }[i.state] || '대기');
+  $('gItems').innerHTML = g.items.length ? g.items.map((i) => `<div class="gitem ${i.state}" data-id="${esc(i.id)}">
+      <span class="muted kind">${KIND[i.kind] || ''}</span><span class="name" title="${esc(i.source)}">${esc(i.name)}</span>
+      <span class="state" title="${esc(i.error)}">${state(i)}${i.pages ? ` · ${i.pages}쪽` : ''}</span>
+      ${i.made ? '<button class="open" title="코하루에서 이 작업을 열고 번역을 고릅니다">열기</button>' : ''}<button class="del" title="목록에서만 뺍니다. 원본 파일과 만든 작업은 그대로 둡니다">빼기</button>
+      ${i.error ? `<div class="err">${esc(i.error)}</div>` : ''}</div>`).join('') : '<div class="muted pad">[폴더 추가]나 [파일 추가]로 번역할 만화를 넣으세요.</div>';
+  $('gItems').querySelectorAll('.gitem').forEach((el) => {
+    const id = el.dataset.id, open = el.querySelector('.open');
+    if (open) { open.disabled = busy; open.onclick = () => openGroupItem(id); }
+    el.querySelector('.del').disabled = busy;
+    el.querySelector('.del').onclick = async () => { try { st.group = await call('groupRemove', { id: g.id, item: id }); renderGroup(); loadGroups(); } catch (e) { setStatus(e.message, true); } };
+  });
+  const done = g.items.filter((i) => i.state === 'done').length, todo = redo ? g.items.length : g.items.length - done;
+  $('gCount').textContent = g.items.length ? `파일 ${g.items.length}개 중 ${done}개 끝남` : '';
+  for (const id of ['gName', 'gGloss', 'gMemo', 'gNames', 'gCollect', 'gRedo', 'gFolder', 'gFiles', 'gDrop']) $(id).disabled = busy;
+  $('gRun').disabled = busy || !todo;
+  const lines = $('gGloss').value.split('\n').filter((x) => x.trim() && !x.trim().startsWith('#')).length, n = g.glossary ? g.glossary.split('\n').length : 0;
+  $('gGlossN').textContent = lines > n ? `읽지 못한 줄 ${lines - n}개` : ''; $('gGlossN').classList.toggle('err', lines > n);
+}
+// 배치 실행 중 파일 상태가 바뀔 때
+function onGroup(g) {
+  if (!groupOpen(g.id)) return;
+  st.group = g; $('gNames').value = g.names; renderGroup();
+}
+async function saveGroup() {
+  const id = st.group.id;
+  const a = { id, name: $('gName').value, glossary: $('gGloss').value, memo: $('gMemo').value, names: $('gNames').value, collect: $('gCollect').checked };
+  try {
+    const g = await call('groupSave', a);
+    if (groupOpen(id)) { st.group = g; renderGroup(); }
+    loadGroups(); return true;
+  } catch (e) { setStatus(e.message, true); return false; }
+}
+async function addToGroup(cmd) {
+  const id = st.group.id;
+  if (!await saveGroup()) return;
+  let g;
+  try { g = await call(cmd, { id }); } catch (e) { setStatus(e.message, true); return; }
+  if (!g) return;   // 고르기를 취소함
+  if (groupOpen(id)) { st.group = g; renderGroup(); }
+  loadGroups();
+  if (!g.found) popup('프로젝트', '번역할 그림·압축 파일·PDF를 찾지 못했습니다', true);
+  else if (g.added < g.found) setStatus(`이미 있는 파일 ${g.found - g.added}개는 넣지 않았습니다`);
+}
+async function runGroup() {
+  if (st.busy) { popup('배치 실행', '다른 작업이 진행 중입니다. 끝나거나 멈춘 뒤 다시 하세요', true); return; }
+  const redo = $('gRedo').checked, id = st.group.id;
+  if (!await saveGroup()) return;
+  const n = st.group.items.filter((i) => redo || i.state !== 'done').length;
+  if (!confirm(`파일 ${n}개를 차례로 번역합니다.\n\n`
+    + '파일마다 코하루에 작업을 만들고, 글자 찾기·OCR·글자 지우기·번역을 한 뒤 코하루에 반영하고 저장합니다.\n'
+    + '그동안 코하루를 껐다 켜며, 다 끝나면 코하루를 끕니다. 진행 중에는 코하루를 만지지 마세요.\n'
+    + (redo ? '\n끝난 파일에서 고른 것·직접 고친 글은 지워집니다.\n' : '') + '\n진행할까요?')) return;
+  showClosed();
+  const job = run('배치 실행', 'groupRun', { id, redo });
+  renderGroup();
+  let r = null;
+  try { r = await job; } catch {}
+  if (groupOpen(id)) { try { st.group = await call('group', { id }); $('gNames').value = st.group.names; } catch {} renderGroup(); }
+  loadGroups();
+  if (r) popup('배치 실행', [`파일 ${r.done}개를 번역해 저장했습니다`, ...r.errors, r.warning].filter((x) => x).join('\n'), r.errors.length > 0 || !!r.warning, true);
+}
+async function openGroupItem(item) {
+  const id = st.group.id;
+  closeModal(); showClosed();
+  let r;
+  try { r = await run('작업 열기', 'groupOpen', { id, item }); } catch { return; }
+  await showOpened(r);
 }
 
 // 코하루에서 읽어오기: Koharu에서 바뀐 원문·번역문·쓰기 방향·상자·블록을 지금 작업으로 가져오고, 번역이 없는 블록만 번역한다
@@ -205,12 +356,12 @@ function askEdits(r) {
   });
 }
 
-// 리셋: 이 프로젝트의 읽기·번역·고르기를 비우고 준비 화면으로 돌아간다
+// 리셋: 이 작업의 읽기·번역·고르기를 비우고 준비 화면으로 돌아간다
 async function reset() {
-  if (!confirm('이 프로젝트를 처음부터 다시 합니다.\n\n'
+  if (!confirm('이 작업을 처음부터 다시 합니다.\n\n'
     + '지워지는 것: 읽은 쪽·원문, 번역 후보, 고른 것·직접 고친 글, 되돌리기 기록\n'
-    + '남는 것: 작품 메모·용어집, 효과음 빼기 설정, 번역 안 하는 쪽\n'
-    + 'Koharu 프로젝트(이미 반영한 번역)는 그대로입니다.\n\n진행할까요?')) return;
+    + '남는 것: 작업 메모·용어집, 효과음 빼기 설정, 번역 안 하는 쪽\n'
+    + '코하루에 이미 반영한 번역은 그대로입니다.\n\n진행할까요?')) return;
   try { await run('리셋', 'reset'); } catch { return; }
   clearView(); $('log').textContent = '';
   await connect();
@@ -265,7 +416,25 @@ function showDirBtn(btn, id) {
   btn.classList.toggle('pressed', hand);
   btn.title = `지금 번역은 ${v ? '세로' : '가로'}쓰기(${hand ? '직접 정함' : '자동'}). 누르면 ${v ? '가로' : '세로'}쓰기로 바꿉니다`;
 }
-function showDirBtns() { document.querySelectorAll('.blk .dirBtn').forEach((b) => showDirBtn(b, b.closest('.blk').dataset.id)); }
+function showDirBtns() { document.querySelectorAll('.blk .dirBtn').forEach((b) => showDirBtn(b, b.closest('.blk').dataset.id)); showAllDir(); }
+// [모두 세로로]·[모두 가로로]: 이 쪽에서 번역하는 블록 전부. 모두 그 방향으로 직접 정한 상태면 눌린 모양이고, 다시 누르면 자동으로 돌아간다
+function dirTargets() { return pageSkipped(st.page) ? [] : st.blocksByPage[st.page].filter((b) => !isSkipped(b) || choiceOf(b.id).custom != null).map((b) => b.id); }
+function allDir(dir) { const t = dirTargets(); return t.length > 0 && t.every((id) => (st.data.directions || {})[id] === dir); }
+function showAllDir() {
+  for (const [id, dir] of [['allVert', 'vertical'], ['allHorz', 'horizontal']]) {
+    const b = $(id), on = allDir(dir);
+    b.disabled = !dirTargets().length;
+    b.classList.toggle('pressed', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+}
+async function setAllDir(to) {
+  const blocks = dirTargets(), dir = allDir(to) ? null : to;
+  try { await call('directions', { blocks, dir }); } catch (e) { setStatus(e.message, true); return; }
+  st.data.directions = st.data.directions || {};
+  for (const id of blocks) if (dir) st.data.directions[id] = dir; else delete st.data.directions[id];
+  showDirBtns();
+  if (st.view === 'trans' && !st.busy) { await flushTyping(); await loadPreview(); }
+}
 async function flipDir(id) {
   const to = dirOf(id) === 'vertical' ? 'horizontal' : 'vertical';
   const dir = to === autoDir(id) ? null : to;   // 자동과 같은 방향으로 돌아가면 자동으로 둔다
@@ -296,13 +465,13 @@ async function setPageSkip(skip, page = st.page) {
   renderList(); renderBoxes();
 }
 
-// ---------- 작품 메모·용어집 ----------
+// ---------- 작업 메모·용어집 ----------
 async function openWork() {
   let w;
   try { w = await call('work'); } catch (e) { setStatus(e.message, true); return; }
-  openModal(`<h3>작품 메모·용어집</h3>
+  openModal(`<h3>작업 메모·용어집</h3>${w.group ? `<div class="muted">프로젝트 「${esc(w.group)}」의 메모·용어집도 함께 쓰입니다. 같은 원문이 있으면 여기 것이 우선입니다.</div>` : ''}
     <div class="muted">번역할 때 모든 요청에 넣습니다. 바꾼 뒤 새로 번역하는 블록에는 바로 쓰입니다. 이미 번역한 블록까지 다시 하려면 [리셋] 뒤 [일괄 번역]을 누르세요.</div>
-    <b>작품 메모</b> <span class="muted">화자·관계·말투 등 (예: 화자 ボク는 남자아이다. お兄ちゃん은 사촌 형이다.)</span>
+    <b>작업 메모</b> <span class="muted">화자·관계·말투 등 (예: 화자 ボク는 남자아이다. お兄ちゃん은 사촌 형이다.)</span>
     <textarea id="wMemo" rows="5"></textarea>
     <b>용어집</b> <span class="muted">한 줄에 하나: 원문 → 번역어 (설명). 원문에 그 말이 있는데 번역어가 빠지면 다시 묻습니다.</span>
     <textarea id="wGloss" rows="8" placeholder="お兄ちゃん → 형"></textarea>
@@ -391,7 +560,7 @@ async function loadPreview() {
   try {
     const url = await run(`${page + 1}쪽 번역본 그리기`, 'preview', { page }, true);
     st.pvErr = null;
-    refreshSmall().then((n) => { if (n && n !== st.keptTold) popup('번역본', keptText(n)); st.keptTold = n; });
+    refreshSmall().then((n) => { if (n && n !== st.keptTold) popup('번역본', keptText(n), false, true); st.keptTold = n; });
     if (url && st.page === page && st.view === 'trans') { st.previewUrl = url; showImage(url); }
   } catch (e) {
     if (!st.data) return;
@@ -450,6 +619,7 @@ function isFolded(b) { return $('onlyDiff').checked && allSame(b) && !isSkipped(
 function renderList() {
   const list = $('list'), models = st.data.models;
   list.innerHTML = '';
+  showAllDir();
   if (pageSkipped(st.page)) {
     list.innerHTML = `<div class="same-note">이 쪽은 번역하지 않습니다. 반영할 때 Koharu의 이 쪽(블록 ${st.blocksByPage[st.page].length}개)은 건드리지 않습니다.<br>위의 [이 쪽 번역 안 함] 단추를 다시 눌러 올리면 다시 고를 수 있습니다.</div>`;
     return;
@@ -552,7 +722,7 @@ async function save() {
   try {
     await flushTyping();
     await call('save', { page: st.page, flush: true });
-    setStatus(`데이터 파일에 저장했습니다 (${new Date().toLocaleTimeString()}). 창을 닫아도 됩니다. 다음에 Koharu에 이 프로젝트를 열고 [코하루 연결]을 누르면 ${st.page + 1}쪽에서 이어서 고릅니다`);
+    setStatus(`데이터 파일에 저장했습니다 (${new Date().toLocaleTimeString()}). 창을 닫아도 됩니다. 다음에 코하루에 이 작업을 열고 [코하루 연결]을 누르면 ${st.page + 1}쪽에서 이어서 고릅니다`);
   } catch (e) { setStatus('저장 실패: ' + e.message, true); }
 }
 let pageSaveTimer = null;
@@ -665,14 +835,14 @@ async function undo() {
 
 // ---------- 반영·내보내기 ----------
 async function apply() {
-  if (!confirm('모든 쪽의 선택을 Koharu 프로젝트에 써 넣고, 아직 글자를 지우지 않은 블록은 글자 지우기까지 합니다.\n'
+  if (!confirm('모든 쪽의 선택을 코하루에 써 넣고, 아직 글자를 지우지 않은 블록은 글자 지우기까지 합니다.\n'
     + 'Koharu의 [실행]은 누르지 마세요. 글자 찾기·OCR부터 다시 해서 블록이 새로 만들어집니다.\n'
     + '덮어쓰기 전 번역은 작업 폴더 backups에 저장됩니다.\n진행할까요?')) return;
   try {
     const r = await run('코하루에 반영', 'apply');
     const kept = await refreshSmall();
     const ns = Object.keys(st.data.typesetSmall || {}).length;
-    popup('코하루에 반영', `${r.changed}블록을 바꿨습니다` + (r.cleaned ? `, 글자 지우기 ${r.cleaned}블록` : '') + (ns ? ` · 하한 아래로 줄인 블록 ${ns}개(빨간 상자)` : '') + (kept ? ' · ' + keptText(kept) : ''));
+    popup('코하루에 반영', `${r.changed}블록을 바꿨습니다` + (r.cleaned ? `, 글자 지우기 ${r.cleaned}블록` : '') + (ns ? ` · 하한 아래로 줄인 블록 ${ns}개(빨간 상자)` : '') + (kept ? ' · ' + keptText(kept) : ''), false, kept > 0);
   } catch {}
 }
 async function exportJpg() {
@@ -682,7 +852,7 @@ async function exportJpg() {
   try {
     const r = await run('코하루에 반영하고 JPG 내보내기', 'export', { dest, mode, quality: 92 });
     const kept = await refreshSmall();
-    popup('JPG 내보내기', `${r.files}개를 내보냈습니다: ${r.path}` + (r.changed ? ` · 코하루에 반영한 블록 ${r.changed}개` : '') + (kept ? ' · ' + keptText(kept) : ''));
+    popup('JPG 내보내기', `${r.files}개를 내보냈습니다: ${r.path}` + (r.changed ? ` · 코하루에 반영한 블록 ${r.changed}개` : '') + (kept ? ' · ' + keptText(kept) : ''), false, kept > 0);
   } catch {}
 }
 // 내보내기 저장 방식(없음·폴더 생성·zip 파일 생성): 고른 것을 기억한다
@@ -822,7 +992,7 @@ async function openSettings() {
       keepScroll(() => {});
     };
     if (cJudge) cJudge.onclick = async () => {
-      if (!confirm('이 프로젝트의 블록 글꼴을 당근 판단기로 모두 다시 고릅니다(쪽 수에 따라 1분 안팎).\n다음 [코하루에 반영]부터 새 판단을 씁니다.')) return;
+      if (!confirm('이 작업의 블록 글꼴을 당근 판단기로 모두 다시 고릅니다(쪽 수에 따라 1분 안팎).\n다음 [코하루에 반영]부터 새 판단을 씁니다.')) return;
       closeModal();
       try { const n = await run('글꼴 판단', 'judgeFonts'); if (n !== undefined) popup('글꼴 판단', `${n}블록 · 식자 글꼴이 "당근 판단"이면 다음 [코하루에 반영]부터 씁니다`); } catch { }
     };
@@ -836,7 +1006,7 @@ async function openSettings() {
       try { const r = await run('FontDNA 후보 색인', 'fontDnaIndex'); if (r) popup('FontDNA 후보 색인', `한글 있는 설치 글꼴 ${r.faces}개 (가나 ${r.kana}, 한자 ${r.han})`); } catch { }
     };
     if (dJudge) dJudge.onclick = async () => {
-      if (!confirm('이 프로젝트의 블록 글꼴을 FontDNA로 모두 다시 고릅니다(100쪽에 10초 안팎, 후보 색인이 없으면 먼저 만듭니다).\n다음 [코하루에 반영]부터 새 판단을 씁니다.')) return;
+      if (!confirm('이 작업의 블록 글꼴을 FontDNA로 모두 다시 고릅니다(100쪽에 10초 안팎, 후보 색인이 없으면 먼저 만듭니다).\n다음 [코하루에 반영]부터 새 판단을 씁니다.')) return;
       closeModal();
       try { const n = await run('FontDNA 판단', 'judgeFontDna'); if (n !== undefined) popup('FontDNA 판단', `${n}블록 · 식자 글꼴이 "FontDNA 판단"이면 다음 [코하루에 반영]부터 씁니다`); } catch { }
     };
@@ -871,8 +1041,8 @@ async function openSettings() {
 /** 설정 창의 장평·자간 칸. c: spacing 명령의 답(없으면 읽는 중). */
 function spacingHtml(c) {
   if (!c) return '<div class="muted">장평·자간 상태를 확인하는 중…</div>';
-  const got = !c.open ? '프로젝트를 읽으면 잰 값이 보입니다.' : c.glyphs == null ? '아직 재지 않았습니다(다음 번역본 보기나 [코하루에 반영] 때 잽니다).'
-    : c.glyphs === 0 ? '이 프로젝트는 잴 수 있는 글자가 모자라 글꼴 원래 값을 씁니다.'
+  const got = !c.open ? '작업을 열면 잰 값이 보입니다.' : c.glyphs == null ? '아직 재지 않았습니다(다음 번역본 보기나 [코하루에 반영] 때 잽니다).'
+    : c.glyphs === 0 ? '이 작업은 잴 수 있는 글자가 모자라 글꼴 원래 값을 씁니다.'
     : `원문: 장평 ${Math.round(c.sx * 100)}%, 글자 사이 빈틈 ${Math.round(c.gap * 100)}% (글자 ${c.glyphs}개로 잼)`;
   return `<div id="spBox">${c.error ? `<div class="err">${esc(c.error)}</div>` : ''}
     <div class="row"><label><input type="checkbox" id="spOn" ${c.on ? 'checked' : ''}> 원문에 맞추기</label>${c.glyphs != null ? '<button id="spAgain">다시 재기</button>' : ''}<span class="grow"></span></div>
@@ -886,8 +1056,8 @@ function dnaHtml(c) {
   const model = c.model ? `모델: ${esc(c.modelPath)}` : `<span class="err">모델이 없습니다: ${esc(c.modelPath)}</span>`;
   const index = c.built ? `후보 색인: 한글 있는 설치 글꼴 ${c.faces}개 (가나 비교 ${c.kana}, 한자 비교 ${c.han}) · ${esc(c.built)} · ${esc(c.indexPath)}`
     : '후보 색인이 아직 없습니다(처음 판단할 때 만듭니다, 10초 안팎).';
-  const judged = c.wanted == null ? '<div class="muted">프로젝트를 읽으면 판단 현황이 보입니다.</div>'
-    : `<div>이 프로젝트: 판단할 블록 ${c.wanted}개 중 ${c.judged}개 판단됨${c.byFont.length ? ' · ' + c.byFont.slice(0, 6).map((x) => `${esc(x.label)} ${x.weight}: ${x.count}`).join(', ') : ''}</div>`;
+  const judged = c.wanted == null ? '<div class="muted">작업을 열면 판단 현황이 보입니다.</div>'
+    : `<div>이 작업: 판단할 블록 ${c.wanted}개 중 ${c.judged}개 판단됨${c.byFont.length ? ' · ' + c.byFont.slice(0, 6).map((x) => `${esc(x.label)} ${x.weight}: ${x.count}`).join(', ') : ''}</div>`;
   return `<div id="dnaBox">
     <div class="muted">${model}</div>
     <div class="muted">${index}</div>
@@ -919,8 +1089,8 @@ function carrotHtml(c) {
       : x.state === 'other' ? `같은 이름의 다른 판이 설치됨(Koharu는 이것을 씀): ${x.file}` : '설치 안 됨';
     return `<span class="cface ${x.state}" title="${esc(`Koharu 이름: ${x.family} 굵기 ${x.dwWeight} (${x.face})\n${tip}`)}">${mark} ${x.weight}</span>`;
   }).join('')}</div>`).join('');
-  const judged = c.wanted == null ? '<div class="muted">프로젝트를 읽으면 글꼴 판단 현황이 보입니다.</div>'
-    : `<div>이 프로젝트: 판단할 블록(가나·한자 원문) ${c.wanted}개 중 ${c.judged}개 판단됨${c.byFont.length
+  const judged = c.wanted == null ? '<div class="muted">작업을 열면 글꼴 판단 현황이 보입니다.</div>'
+    : `<div>이 작업: 판단할 블록(가나·한자 원문) ${c.wanted}개 중 ${c.judged}개 판단됨${c.byFont.length
       ? ' · ' + c.byFont.slice(0, 6).map((x) => `${esc(x.label)} ${x.weight}: ${x.count}`).join(', ') : ''}</div>`;
   return `<div id="carrotBox">
     <div class="muted">당근 폴더(글꼴 파일과 판단기를 읽어 오는 곳, 여기에 설치하지 않음): ${c.dir ? esc(c.dir) : '<span class="err">못 찾음</span>'} <button id="cDir">폴더 고르기</button></div>
@@ -1140,16 +1310,14 @@ async function removeAdded(id) {
 
 function openModal(html) { $('dlg').innerHTML = html; $('modal').classList.remove('hide'); }
 const modalOpen = () => !$('modal').classList.contains('hide');
-function closeModal() { $('modal').classList.add('hide'); $('dlg').innerHTML = ''; }
+function closeModal() {
+  // 프로젝트 창: 치던 글을 저장하고 닫는다(칸을 벗어날 때 저장하므로)
+  if (st.group && $('gItems') && $('dlg').contains(document.activeElement)) document.activeElement.blur();
+  st.group = null;
+  $('modal').classList.add('hide'); $('dlg').innerHTML = ''; }
 window.closeModal = closeModal;
 
 // ---------- 키보드 ----------
-// 결과·오류 창이 떠 있으면 다른 단축키보다 먼저 받는다
-window.addEventListener('keydown', (e) => {
-  if (!msgOpen()) return;
-  if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'NumpadEnter') { if (!e.repeat) closeMsg(); }
-  e.preventDefault(); e.stopImmediatePropagation();
-}, true);
 window.addEventListener('keydown', (e) => {
   if (!$('modal').classList.contains('hide')) { if (e.code === 'Escape') closeModal(); return; }
   if (st.drawing && e.code === 'Escape') { setDrawMode(false); return; }
@@ -1164,6 +1332,7 @@ window.addEventListener('keydown', (e) => {
     else if (e.code === 'Enter' && t.id === 'fq') find();
     return;
   }
+  if (e.code === 'Escape' && msgOpen()) { closeMsg(); return; }
   if (!st.data || $('pick').classList.contains('hide')) return;
   const k = keyName(e);
   if (!k) return;
@@ -1185,6 +1354,8 @@ window.addEventListener('resize', () => st.data && renderBoxes());
   $('btnRefresh').onclick = refresh;
   $('btnClose').onclick = closeProject;
   $('btnTranslate').onclick = translateAll;
+  $('btnNewGroup').onclick = newGroup;
+  $('btnOne').onclick = translateOne;
   $('btnToPick').onclick = openPick;
   $('btnCancel').onclick = () => call('cancel');
   $('btnPrev').onclick = () => goPage(st.page - 1);
@@ -1192,6 +1363,8 @@ window.addEventListener('resize', () => st.data && renderBoxes());
   $('pageNo').onchange = () => goPage((+$('pageNo').value || 1) - 1);
   $('onlyDiff').onchange = () => { renderList(); renderBoxes(); };
   $('pageSkip').onclick = () => setPageSkip(!pageSkipped(st.page));
+  $('allVert').onclick = () => setAllDir('vertical');
+  $('allHorz').onclick = () => setAllDir('horizontal');
   $('addBlock').onclick = () => setDrawMode(!st.drawing);
   $('rescan').onclick = () => { if (st.busy) { popup('다시 스캔', '다른 작업이 진행 중입니다. 끝나거나 멈춘 뒤 다시 하세요', true); return; } openRescan(); };
   $('btnPages').onclick = () => setPagesOpen($('pages').classList.contains('hide'));
@@ -1226,16 +1399,17 @@ window.addEventListener('resize', () => st.data && renderBoxes());
   if (!st.cfg.models.length) popup('번역 모델', '번역 모델을 고르지 않았습니다. 설정(⚙)에서 고르세요.', true);
   const mg = st.cfg.migrated;
   if (mg) log(`데이터 파일을 만들었습니다: ${st.cfg.dataFile}. 예전 설정 ${mg.settings ? '옮김' : '없음'}, 예전 작업 ${mg.projects}개 옮김`
-    + (mg.missing.length ? `. 그중 ${mg.missing.length}개는 Koharu 프로젝트 파일 위치를 아직 모릅니다: Koharu에서 그 프로젝트를 열고 [코하루 연결]을 누르면 연결되어 이어집니다` : ''));
-  // 켤 때: Koharu Manager에서 작업한 프로젝트 중 Koharu에서 지워진 것이 있으면 그 데이터를 지울지 묻는다
+    + (mg.missing.length ? `. 그중 ${mg.missing.length}개는 코하루 파일 위치를 아직 모릅니다: 코하루에서 그 작업을 열고 [코하루 연결]을 누르면 연결되어 이어집니다` : ''));
+  loadGroups();
+  // 켤 때: Koharu Manager에서 한 작업 중 Koharu에서 지워진 것이 있으면 그 데이터를 지울지 묻는다
   const miss = st.cfg.missing || [];
   if (miss.length) {
     const last = miss.find((m) => m.last), rest = miss.filter((m) => !m.last);
     const line = (m) => `· ${m.name}` + (m.saved ? ` (마지막으로 연 때 ${m.saved.replace('T', ' ')})` : '');
-    const text = (last ? `마지막으로 연 프로젝트가 코하루에서 삭제되었습니다.\n\n${line(last)}\n\n` : '')
-      + (rest.length ? `${last ? '그 밖에 ' : ''}코하루에서 삭제된 프로젝트가 ${rest.length}개 있습니다.\n\n${rest.map(line).join('\n')}\n\n` : '');
-    if (confirm(text + `삭제된 프로젝트의 Koharu Manager 데이터(번역 후보·고른 것 등)도 지울까요?\n[취소]를 누르면 남겨 두고, 다음에 켤 때 다시 묻습니다.`)) {
-      try { const n = await call('dropProjects', { keys: miss.map((m) => m.key) }); setStatus(`지워진 프로젝트의 데이터 ${n}개를 지웠습니다`); } catch (e) { setStatus(e.message, true); }
+    const text = (last ? `마지막으로 연 작업이 코하루에서 삭제되었습니다.\n\n${line(last)}\n\n` : '')
+      + (rest.length ? `${last ? '그 밖에 ' : ''}코하루에서 삭제된 작업이 ${rest.length}개 있습니다.\n\n${rest.map(line).join('\n')}\n\n` : '');
+    if (confirm(text + `삭제된 작업의 Koharu Manager 데이터(번역 후보·고른 것 등)도 지울까요?\n[취소]를 누르면 남겨 두고, 다음에 켤 때 다시 묻습니다.`)) {
+      try { const n = await call('dropProjects', { keys: miss.map((m) => m.key) }); setStatus(`지워진 작업의 데이터 ${n}개를 지웠습니다`); } catch (e) { setStatus(e.message, true); }
     }
   }
 })();

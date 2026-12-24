@@ -44,7 +44,7 @@ public sealed class KoharuClient : IDisposable
             {
                 ["protocolVersion"] = "2025-06-18",
                 ["capabilities"] = new JsonObject(),
-                ["clientInfo"] = new JsonObject { ["name"] = "koharu-manager", ["version"] = "0.4" },
+                ["clientInfo"] = new JsonObject { ["name"] = "koharu-manager", ["version"] = "0.5" },
             },
         };
         var (body, res) = await Post(init.ToJsonString(), TimeSpan.FromSeconds(15), ct);

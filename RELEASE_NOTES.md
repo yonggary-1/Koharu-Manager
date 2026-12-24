@@ -1,13 +1,14 @@
-## Koharu Manager 0.4
+## Koharu Manager 0.5
 
-- **The buttons that read from and apply to Koharu are now side by side**, next to the close project button. The toolbar has two rows: project, export and settings, then page view and lettering. The settings button (⚙) always stays at the right end of the top row.
-- **Messages appear in their own window instead of between the buttons**, so long messages no longer push buttons around.
-  - Results and errors: a window in the middle, closed with 확인 (OK), Enter or Esc.
-  - Progress: a window at the bottom with a stop button. It closes when the work is done.
-  - Short notices disappear after four seconds.
-- **Characters such as 큥 no longer come out blank.** When the chosen font has no shape for a character, that text block alone uses Noto Serif KR (Noto Sans KR outside balloons).
-- **코하루 프로젝트 열기 → 코하루 연결 (connect to Koharu).** It starts Koharu if it is not running.
-- **If the project you opened last was deleted in Koharu**, you are told when Koharu Manager starts.
+- **Projects and batch runs.** Create a project and add folders, archives (ZIP, CBZ, RAR, CBR), PDFs or images. **배치 실행** (run batch) goes through them one by one: it creates a Koharu project named after the folder or file, detects and reads the text, removes it, translates, writes the result into Koharu and moves on. Koharu is closed at the end.
+  - The project's glossary and notes apply to every file in it, so one long work no longer has to be a single huge file. Names decided while translating one file are used in the next ones too.
+  - A file that fails is skipped with the reason shown. If you stop, the next run continues with the files that are left.
+  - Koharu is closed and started again between files. Do not use it while a batch is running.
+- **Translate one file.** Pick a file on the first screen; Koharu Manager creates the Koharu project, translates it and opens the selection screen.
+- **What used to be called a project is now a work (작업).** A project (프로젝트) is a group of files.
+- **모두 세로로 / 모두 가로로 (all vertical / all horizontal)** switch the writing direction of the whole page. Click again to go back to automatic.
+- **Progress, results and notices share one small window** at the bottom right. It does not cover the page or take over the keyboard.
+- The version number is shown in the title bar.
 
 To update, close Koharu Manager and extract the ZIP file over the old files. Your work and settings in `Koharu-Manager.data` are kept.
 

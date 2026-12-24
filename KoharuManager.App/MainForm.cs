@@ -28,7 +28,7 @@ public sealed class MainForm : Form
     public MainForm(string koharuDir)
     {
         _koharuDir = koharuDir;
-        Text = "Koharu Manager";
+        Text = "Koharu Manager " + typeof(MainForm).Assembly.GetName().Version?.ToString(2);
         Width = 1600; Height = 1000;
         StartPosition = FormStartPosition.CenterScreen;
         Controls.Add(_web);
@@ -158,7 +158,7 @@ public sealed class MainForm : Form
         finally { _job.Dispose(); _job = null; }
     }
 
-    Session S => _pipe.Session ?? throw new InvalidOperationException("먼저 Koharu 프로젝트를 읽어야 함");
+    Session S => _pipe.Session ?? throw new InvalidOperationException("먼저 작업을 열어야 함");
 
     /// <summary>설정 화면의 당근 글꼴 칸: 당근 폴더, 굵기별 설치 상태, 이 프로젝트의 글꼴 판단 현황.</summary>
     JsonObject CarrotInfo(List<CarrotFonts.Status> st)
@@ -198,6 +198,54 @@ public sealed class MainForm : Form
 
     string WorkUrl(string file) =>
         $"https://manager.work/{Uri.EscapeDataString(_pipe.Project!.Key)}/pages/{Uri.EscapeDataString(file)}";
+
+    /// <summary>연 작업의 요약([코하루 연결]과 프로젝트의 [열기]가 화면에 돌려주는 것).</summary>
+    JsonNode Connected(Koharu.ProjectSummary p)
+    {
+        var d = _pipe.Session!.Data;
+        return new JsonObject
+        {
+            ["koharu"] = _pipe.K.ServerVersion, ["pages"] = p.Pages, ["blocks"] = p.Blocks, ["translated"] = p.Translated,
+            ["stage"] = d.Stage, ["sessionBlocks"] = d.Blocks.Count, ["models"] = ToNode(d.Models),
+            ["name"] = _pipe.Record?.Name ?? "", ["file"] = _pipe.Record?.File ?? "", ["group"] = Groups.Of(_store, p.Key)?.Name,
+        };
+    }
+
+    static string Gid(JsonObject a) => a["id"]!.GetValue<string>();
+    /// <summary>프로젝트를 고치는 요청: 배치 실행 같은 긴 작업 중에는 받지 않는다.</summary>
+    string GidIdle(JsonObject a) => _job == null ? Gid(a) : throw new InvalidOperationException("다른 작업이 진행 중: 끝나거나 멈춘 뒤 고치세요");
+
+    /// <summary>화면에 보낼 프로젝트. full이면 메모·용어집·파일 목록까지.</summary>
+    JsonObject GroupNode(WorkGroup g, bool full)
+    {
+        var stamp = Groups.Stamp(g);
+        var o = new JsonObject { ["id"] = g.Id, ["name"] = g.Name, ["total"] = g.Items.Count, ["done"] = g.Items.Count(i => i.State == "done") };
+        if (!full) return o;
+        o["memo"] = g.Memo; o["glossary"] = Session.GlossaryText(g.Glossary); o["names"] = Session.GlossaryText(g.Names); o["collect"] = g.CollectNames;
+        o["items"] = new JsonArray(g.Items.Select(i => (JsonNode)new JsonObject
+        {
+            ["id"] = i.Id, ["name"] = i.Name, ["source"] = i.Source, ["kind"] = i.Kind, ["pages"] = i.Pages, ["error"] = i.Error,
+            // 매니저가 도중에 꺼져 "번역 중"으로 남은 것은 멈춘 것이다
+            ["state"] = i.State == "running" && _job == null ? "stopped" : i.State,
+            ["stale"] = i.State == "done" && i.Stamp != stamp, ["made"] = i.Key.Length > 0,
+        }).ToArray());
+        return o;
+    }
+
+    async Task<JsonNode> AddToGroup(string id, string[] paths)
+    {
+        var items = await Task.Run(() => Groups.Expand(paths));
+        int n = 0;
+        var o = GroupNode(Groups.Edit(_store, id, g => n = Groups.AddItems(g, items)), true);
+        o["found"] = items.Count; o["added"] = n;
+        return o;
+    }
+
+    Batch NewBatch() => new(_pipe, Path.Combine(_koharuDir, "koharu.exe"))
+    {
+        Changed = id => Post(new JsonObject { ["event"] = "group", ["group"] = GroupNode(Groups.Get(_store, id), true) }),
+        Say = m => Post(new JsonObject { ["event"] = "progress", ["stage"] = "batch", ["msg"] = _pipe.Prefix + m }),
+    };
 
     async Task<JsonNode?> Dispatch(string cmd, JsonObject a)
     {
@@ -243,14 +291,58 @@ public sealed class MainForm : Form
                     Koharu.ProjectSummary p;
                     try { p = await _pipe.Connect(ct); }
                     catch (NoProjectException) { return new JsonObject { ["noProject"] = true, ["started"] = started }; }
-                    var d = _pipe.Session!.Data;
-                    return new JsonObject
-                    {
-                        ["koharu"] = _pipe.K.ServerVersion, ["pages"] = p.Pages, ["blocks"] = p.Blocks, ["translated"] = p.Translated,
-                        ["stage"] = d.Stage, ["sessionBlocks"] = d.Blocks.Count, ["models"] = ToNode(d.Models),
-                        ["name"] = _pipe.Record?.Name ?? "", ["file"] = _pipe.Record?.File ?? "",
-                    };
+                    return Connected(p);
                 }, same: false);
+            // ---------- 프로젝트 없이 파일 하나만 번역 ----------
+            case "pickOne":
+            {
+                using var dlg = new OpenFileDialog { Title = "번역할 파일", Filter = Groups.DialogFilter };
+                return dlg.ShowDialog(this) == DialogResult.OK ? new JsonObject { ["path"] = dlg.FileName, ["running"] = KoharuApp.IsRunning() } : null;
+            }
+            case "oneRun":
+                return await Long(async ct =>
+                {
+                    var (p, existed, warning) = await NewBatch().RunOne(a["path"]!.GetValue<string>(), ct);
+                    var o = Connected(p).AsObject();
+                    o["existed"] = existed; o["warning"] = warning;
+                    return o;
+                }, same: false);
+            // ---------- 프로젝트(여러 파일 묶음, Groups.cs)와 배치 실행(Batch.cs) ----------
+            case "groups": return new JsonArray(Groups.All(_store).Select(g => (JsonNode)GroupNode(g, false)).ToArray());
+            case "group": return GroupNode(Groups.Get(_store, Gid(a)), true);
+            case "groupNew": return GroupNode(Groups.New(_store, a["name"]?.GetValue<string>() ?? ""), true);
+            case "groupSave":
+                return GroupNode(Groups.Edit(_store, GidIdle(a), g =>
+                {
+                    if (a["name"]?.GetValue<string>().Trim() is { Length: > 0 } nm) g.Name = nm;
+                    g.Memo = a["memo"]?.GetValue<string>() ?? "";
+                    g.Glossary = Session.ParseGlossary(a["glossary"]?.GetValue<string>() ?? "");
+                    g.Names = Session.ParseGlossary(a["names"]?.GetValue<string>() ?? "");
+                    g.CollectNames = a["collect"]?.GetValue<bool>() ?? true;
+                }), true);
+            case "groupDrop": Groups.Drop(_store, GidIdle(a)); return null;
+            case "groupRemove":
+                return GroupNode(Groups.Edit(_store, GidIdle(a), g => g.Items.RemoveAll(i => i.Id == a["item"]!.GetValue<string>())), true);
+            case "groupAddFolder":
+            {
+                var gid = GidIdle(a);
+                using var dlg = new FolderBrowserDialog { Description = "프로젝트에 넣을 폴더", UseDescriptionForTitle = true };
+                return dlg.ShowDialog(this) == DialogResult.OK ? await AddToGroup(gid, new[] { dlg.SelectedPath }) : null;
+            }
+            case "groupAddFiles":
+            {
+                var gid = GidIdle(a);
+                using var dlg = new OpenFileDialog { Title = "프로젝트에 넣을 파일", Multiselect = true, Filter = Groups.DialogFilter };
+                return dlg.ShowDialog(this) == DialogResult.OK ? await AddToGroup(gid, dlg.FileNames) : null;
+            }
+            case "groupRun":
+                return await Long(async ct =>
+                {
+                    var r = await NewBatch().Run(Gid(a), a["redo"]?.GetValue<bool>() ?? false, ct);
+                    return new JsonObject { ["done"] = r.Done, ["errors"] = ToNode(r.Errors), ["warning"] = r.Warning };
+                }, same: false);
+            case "groupOpen":
+                return await Long(async ct => Connected(await NewBatch().OpenWork(Gid(a), a["item"]!.GetValue<string>(), ct)), same: false);
             case "pending":
             {
                 var (translated, need, full, choices) = _pipe.Pending();
@@ -347,6 +439,7 @@ public sealed class MainForm : Form
                 return new JsonObject
                 {
                     ["memo"] = d.Memo, ["glossary"] = Session.GlossaryText(d.Glossary), ["skipSfx"] = d.SkipSfx,
+                    ["group"] = Groups.Of(_store, S.Key)?.Name,
                     ["blocks"] = d.Blocks.Count, ["outside"] = d.Blocks.Count(b => !b.InBalloon), ["sfx"] = d.Blocks.Count(b => b.IsSfx),["skipped"] = d.Blocks.Count(b => S.Skipped(b)),
                 };
             }
@@ -368,6 +461,10 @@ public sealed class MainForm : Form
             case "direction":
                 // 번역 쓰기 방향을 손으로 정함(없으면 자동)
                 S.SetDirection(a["block"]!.GetValue<string>(), a["dir"]?.GetValue<string>());
+                return null;
+            case "directions":
+                // [모두 세로로]·[모두 가로로]: 여러 블록의 방향을 한꺼번에 정함(없으면 자동)
+                S.SetDirections(a["blocks"]!.AsArray().Select(x => x!.GetValue<string>()), a["dir"]?.GetValue<string>());
                 return null;
             case "preview":
                 return await Long(async ct => (JsonNode)WorkUrl(await _pipe.PreviewPage(a["page"]!.GetValue<int>(), ct)));

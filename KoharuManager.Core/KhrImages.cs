@@ -49,12 +49,12 @@ public static class KhrImages
         if (sqlite3_open_v2(Z(copy), out var db, 2 /* READWRITE: 사본이라 -wal을 읽으려면 쓰기로 연다 */, IntPtr.Zero) != 0)
         {
             sqlite3_close(db);
-            throw new InvalidOperationException("프로젝트 파일 사본을 열지 못했습니다");
+            throw new InvalidOperationException("작업 파일 사본을 열지 못했습니다");
         }
         try
         {
             if (sqlite3_prepare_v2(db, Z("select bytes from blobs where hash = ?1"), -1, out var st, IntPtr.Zero) != 0)
-                throw new InvalidOperationException("프로젝트 파일에 그림 표가 없습니다(Koharu 형식이 바뀌었을 수 있음)");
+                throw new InvalidOperationException("작업 파일에 그림 표가 없습니다(Koharu 형식이 바뀌었을 수 있음)");
             try
             {
                 foreach (var h in hashes.Distinct())

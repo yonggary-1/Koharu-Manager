@@ -356,6 +356,9 @@ while (($cmd = [Console]::In.ReadLine()) -ne $null) {
         return found;
     }
 
+    /// <summary>창에 닫기를 보낸다(사용자가 X를 누른 것과 같음).</summary>
+    public static void CloseWindow(IntPtr h) => PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+
     static IntPtr XY(int x, int y) => (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
 
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);

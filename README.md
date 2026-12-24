@@ -12,9 +12,11 @@ The user interface is in Korean, and the translation prompts are written for Jap
 
 - **Compare up to three models.** Every text block shows the candidates side by side. Pick one or type your own. Blocks on which all models agree are folded into a single row.
 - **One-button batch.** Text detection, OCR, text removal and translation run in order.
-- **Lettering calculated outside Koharu.** Words are split before the text is made smaller, dialogue on a page is kept at a similar size, wide balloons are filled, and blocks drawn tall in the original switch to vertical text when that means fewer line breaks or larger letters. Exclamations and cries in tall blocks are always vertical. You can also switch each block by hand.
+- **Lettering calculated outside Koharu.** Words are split before the text is made smaller, dialogue on a page is kept at a similar size, wide balloons are filled, and blocks drawn tall in the original switch to vertical text when that means fewer line breaks or larger letters. Exclamations and cries in tall blocks are always vertical. You can also switch each block, or a whole page at once, by hand.
 - **Font matching.** Chooses an installed Korean font that resembles the original lettering, using the optional FontDNA model or the font chooser of an installed CarrotMangaTranslator.
 - **Glyph width and letter spacing** measured from the original text.
+- **Projects and batch runs**: add folders, archives and PDFs to a project. For each one, Koharu Manager creates a Koharu project, translates it, saves it and moves on to the next. The project's glossary applies to every file in it.
+- **Translate one file**: pick an archive, PDF or image. Koharu Manager creates the Koharu project, translates it and opens the selection screen.
 - **Glossary and notes for each work**, automatic name consistency, sound effect skipping, and find and replace.
 - **Fix missed text.** Rescan a page with a different detection threshold, or draw a box around text that Koharu missed.
 - **Export** to JPG files, a folder or a ZIP file.
@@ -82,7 +84,18 @@ Fonts are not included. The default font set uses THE명품명조2B (`CREMA_MYUN
 
 If you change the original text, translation, writing direction or frames in Koharu, or add or remove blocks there, click **코하루에서 읽어오기** (read from Koharu). Only the changes are brought in, and only blocks without a translation are translated. If a translation was changed differently on both sides, you are asked which one to use. Until then, viewing or applying a page does not overwrite text or writing direction you changed in Koharu. Fonts and letter sizes are not brought in, because Koharu Manager decides them.
 
-To switch projects, click **프로젝트 닫기** (close project), open the other project in Koharu and click **코하루 연결**. Your work is saved and continues when you open the project again.
+### Translating several files in a row
+
+1. On the first screen, click **새 프로젝트** (new project) and add your comics with **폴더 추가** (add folder) or **파일 추가** (add files). Each folder of images, archive or PDF becomes one work.
+2. Enter the glossary and notes to use for all of them.
+3. Click **배치 실행** (run batch). For each file, a Koharu project is created, translated and written. Koharu is closed and started again along the way, and closed at the end, so do not use it meanwhile. A file is skipped if a Koharu project with the same name already exists.
+4. Click **열기** (open) next to a finished file to choose its translations.
+
+To translate a single file, click **파일 선택** (choose file) under **파일 하나 번역** (translate one file) on the first screen.
+
+### Switching works and saving
+
+To switch to another work, click **작업 닫기** (close work), open the other project in Koharu and click **코하루 연결**. Your work is saved and continues when you open the project again.
 
 Do not press Koharu's own Run button after translating. It creates the blocks again, and they will no longer match the ones in Koharu Manager.
 

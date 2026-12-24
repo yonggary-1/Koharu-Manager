@@ -295,11 +295,14 @@ public sealed class Session
     }
 
     /// <summary>번역 쓰기 방향을 손으로 정한다. null이면 자동(식자 계산)으로 돌린다. 긴 작업이 읽는 중일 수 있어 새 사전으로 바꿔 넣는다.</summary>
-    public void SetDirection(string block, string? dir)
+    public void SetDirection(string block, string? dir) => SetDirections(new[] { block }, dir);
+
+    /// <summary>여러 블록의 쓰기 방향을 한꺼번에 정한다(한 번만 저장).</summary>
+    public void SetDirections(IEnumerable<string> blocks, string? dir)
     {
         if (dir is not (null or "horizontal" or "vertical")) throw new ArgumentException("모르는 쓰기 방향: " + dir);
         var next = new Dictionary<string, string>(Data.Directions);
-        if (dir == null) next.Remove(block); else next[block] = dir;
+        foreach (var block in blocks) { if (dir == null) next.Remove(block); else next[block] = dir; }
         Data.Directions = next;
         Save();
     }
