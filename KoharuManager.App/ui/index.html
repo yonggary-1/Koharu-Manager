@@ -7,11 +7,35 @@
 </head>
 <body>
 <header id="bar">
-  <button id="btnConnect" title="Koharu에 열린 프로젝트를 엽니다. 전에 하던 작업이 있으면 이어서 엽니다">코하루 프로젝트 열기</button>
-  <button id="btnClose" class="hide" title="작업을 저장하고 처음 화면으로 돌아갑니다. Koharu는 그대로 둡니다. 다른 프로젝트로 바꿀 때 닫고 다시 여세요">프로젝트 닫기</button>
-  <span id="proj" class="muted"></span>
-  <span class="sep"></span>
-  <span id="nav" class="hide">
+  <!-- 첫 줄: 프로젝트와 코하루 주고받기(짝인 두 버튼은 나란히, 자리 고정), 내보내기, 설정. 메시지는 이 줄에 넣지 않는다(버튼이 밀린다) -->
+  <div id="barTop">
+  <div class="barRow">
+    <span class="barGroup">
+      <button id="btnConnect" title="코하루에 열린 프로젝트를 엽니다. 코하루가 꺼져 있으면 켭니다. 전에 하던 작업이 있으면 이어서 엽니다">코하루 연결</button>
+      <button id="btnClose" class="hide" title="작업을 저장하고 처음 화면으로 돌아갑니다. Koharu는 그대로 둡니다. 다른 프로젝트로 바꿀 때 닫고 다시 여세요">프로젝트 닫기</button>
+      <button id="btnRefresh" class="hide" title="Koharu → 매니저. Koharu에서 고친 원문·번역문·쓰기 방향·상자와 넣거나 지운 블록을 지금 작업으로 가져오고, 번역이 없는 블록만 번역합니다.&#10;양쪽에서 다르게 고친 번역문은 어느 쪽을 쓸지 묻습니다.&#10;글꼴과 글자 크기는 매니저의 식자가 정하므로 가져오지 않습니다.">코하루에서 읽어오기</button>
+      <button id="btnApply" class="primary hide" title="매니저 → Koharu. 모든 쪽의 고른 번역을 글꼴·크기·줄바꿈과 함께 Koharu 프로젝트에 써 넣고, 아직 안 지운 글자를 지웁니다">코하루에 반영</button>
+    </span>
+    <button id="btnSave" class="hide" title="고른 것·직접 고친 글·보던 쪽을 저장합니다(Ctrl+S). 창을 닫고 다음에 Koharu에 같은 프로젝트를 열어 [코하루 연결]을 누르면 이어서 고릅니다">저장</button>
+    <span id="proj" class="muted"></span>
+    <span class="barGroup">
+      <button id="btnExport" class="hide" title="먼저 코하루에 반영하고(바뀐 것만 써 넣음), 아직 안 지운 글자를 지운 뒤 고른 폴더에 JPG로 내보냅니다. 저장 방식은 오른쪽 라디오 단추로 고릅니다">JPG 내보내기</button>
+      <span id="exportMode" class="seg hide" title="JPG 내보내기 저장 방식. 폴더·zip 이름은 Koharu 프로젝트 이름이고, 같은 이름이 있으면 뒤에 날짜·시간을 붙입니다">
+    <label class="chk"><input type="radio" name="xmode" value="none"> 없음</label>
+    <label class="chk"><input type="radio" name="xmode" value="folder"> 폴더 생성</label>
+    <label class="chk"><input type="radio" name="xmode" value="zip"> zip 파일 생성</label>
+  </span>
+    </span>
+    <span class="barGroup">
+      <button id="btnWork" class="hide" title="작품 메모·용어집, 말풍선만 번역">작품 메모·용어집</button>
+      <button id="btnReset" class="hide" title="이 프로젝트의 읽기·번역·고르기를 비우고 준비부터 다시 합니다">리셋</button>
+    </span>
+  </div>
+  <!-- 설정: 창 폭과 상관없이 늘 맨 윗줄 오른쪽 끝(사용자 지시 2026-12-24) -->
+  <button id="btnSettings" class="icon" title="설정">⚙</button>
+  </div>
+  <!-- 둘째 줄: 쪽 보기, 식자, 찾기 -->
+  <div id="nav" class="barRow hide">
     <button id="btnPrev" class="icon" title="이전 쪽">◀</button>
     <input id="pageNo" type="number" min="1" value="1"><span id="pageCount" class="muted">/ 0</span>
     <button id="btnNext" class="icon" title="다음 쪽">▶</button>
@@ -31,24 +55,7 @@
       <select id="typesetFont"></select></label>
     <button id="btnFind" title="찾기·바꾸기 (Ctrl+F, Ctrl+H)">찾기·바꾸기</button>
     <button id="btnUndo" title="마지막 일괄 바꾸기 되돌리기">되돌리기</button>
-  </span>
-  <span class="grow"></span>
-  <span id="status" class="muted"></span>
-  <button id="btnCancel" class="hide">멈춤</button>
-  <button id="btnRefresh" class="hide" title="Koharu → 매니저. Koharu에서 고친 원문·번역문·쓰기 방향·상자와 넣거나 지운 블록을 지금 작업으로 가져오고, 번역이 없는 블록만 번역합니다.&#10;양쪽에서 다르게 고친 번역문은 어느 쪽을 쓸지 묻습니다.&#10;글꼴과 글자 크기는 매니저의 식자가 정하므로 가져오지 않습니다.">코하루에서 읽어오기</button>
-  <button id="btnWork" class="hide" title="작품 메모·용어집, 말풍선만 번역">작품 메모·용어집</button>
-  <button id="btnReset" class="hide" title="이 프로젝트의 읽기·번역·고르기를 비우고 준비부터 다시 합니다">리셋</button>
-  <button id="btnSettings" class="icon" title="설정">⚙</button>
-  <button id="btnSave" class="hide" title="고른 것·직접 고친 글·보던 쪽을 저장합니다(Ctrl+S). 창을 닫고 다음에 Koharu에 같은 프로젝트를 열어 [코하루 프로젝트 열기]를 누르면 이어서 고릅니다">저장</button>
-  <span id="outGroup">
-  <button id="btnApply" class="primary hide" title="매니저 → Koharu. 모든 쪽의 고른 번역을 글꼴·크기·줄바꿈과 함께 Koharu 프로젝트에 써 넣고, 아직 안 지운 글자를 지웁니다">코하루에 반영</button>
-  <button id="btnExport" class="hide" title="먼저 코하루에 반영하고(바뀐 것만 써 넣음), 아직 안 지운 글자를 지운 뒤 고른 폴더에 JPG로 내보냅니다. 저장 방식은 오른쪽 라디오 단추로 고릅니다">JPG 내보내기</button>
-  <span id="exportMode" class="seg hide" title="JPG 내보내기 저장 방식. 폴더·zip 이름은 Koharu 프로젝트 이름이고, 같은 이름이 있으면 뒤에 날짜·시간을 붙입니다">
-    <label class="chk"><input type="radio" name="xmode" value="none"> 없음</label>
-    <label class="chk"><input type="radio" name="xmode" value="folder"> 폴더 생성</label>
-    <label class="chk"><input type="radio" name="xmode" value="zip"> zip 파일 생성</label>
-  </span>
-  </span>
+  </div>
 </header>
 
 <section id="find" class="hide">
@@ -80,7 +87,7 @@
   <div class="card">
     <h2>준비</h2>
     <ol>
-      <li>Koharu에서 번역할 프로젝트를 열어 두고 <b>코하루 프로젝트 열기</b>를 누릅니다.</li>
+      <li>코하루에서 번역할 프로젝트를 열어 두고 <b>코하루 연결</b>을 누릅니다. 코하루가 꺼져 있으면 켜 줍니다.</li>
       <li>필요하면 <b>작품 메모·용어집</b>에 화자·호칭·이름 표기를 적고, 효과음을 뺄지 정합니다.</li>
       <li><b>일괄 번역</b>: 글자 찾기·OCR이 안 된 프로젝트면 OCR부터 하고, 원문을 읽어 모델마다 번역한 뒤 고르기 화면을 엽니다.</li>
       <li>Koharu에서 원문·번역문·상자를 고쳤으면 윗줄 <b>코하루에서 읽어오기</b>를 누릅니다. 바뀐 것만 가져오고 나머지 고른 것은 그대로 둡니다.</li>
@@ -111,6 +118,13 @@
 </main>
 
 <div id="modal" class="hide"><div class="dlg" id="dlg"></div></div>
+<!-- 진행 중인 작업(끝나면 닫힘), 가벼운 알림(잠깐 떴다 사라짐), 결과·오류(확인을 눌러 닫음) -->
+<div id="foot">
+  <div id="note" class="hide"></div>
+  <div id="work" class="hide"><div class="workText"><b id="workTitle"></b><div id="status" class="muted"></div></div><button id="btnCancel">멈춤</button></div>
+</div>
+<div id="msg" class="hide" role="alertdialog" aria-labelledby="msgTitle"><div class="dlg"><h3 id="msgTitle"></h3><div id="msgBody"></div>
+  <div class="row"><span class="grow"></span><button id="msgOk" class="primary">확인</button></div></div></div>
 
 <script src="app.js"></script>
 </body>

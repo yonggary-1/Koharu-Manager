@@ -33,8 +33,10 @@ public sealed class Pipeline
     public async Task<(Koharu.ProjectSummary P, ProjectRecord Rec)> Peek(CancellationToken ct = default)
     {
         await K.Init(ct);
-        var p = await Koharu.Summary(K, ct);
-        if (p.Pages == 0) throw new InvalidOperationException("Koharu에 열린 프로젝트가 없거나 쪽이 없습니다");
+        Koharu.ProjectSummary p;
+        try { p = await Koharu.Summary(K, ct); }
+        catch (InvalidOperationException e) when (e.Message.Contains("no project is open")) { throw new NoProjectException(); }
+        if (p.Pages == 0) throw new NoProjectException();
         return (p, RecordFor(p));
     }
 
@@ -115,7 +117,7 @@ public sealed class Pipeline
         if (p.Key == mine) return;
         var other = p.Pages == 0 ? "열린 프로젝트 없음" : $"「{RecordFor(p).Name}」";
         throw new InvalidOperationException($"Koharu에 다른 프로젝트({other})가 열려 있어 멈췄습니다. "
-            + $"Koharu에서 「{Record?.Name}」을 다시 열거나, [프로젝트 닫기]를 누른 뒤 [코하루 프로젝트 열기]로 바꾸세요.");
+            + $"Koharu에서 「{Record?.Name}」을 다시 열거나, [프로젝트 닫기]를 누른 뒤 [코하루 연결]을 눌러 바꾸세요.");
     }
 
     Session Need => Session ?? throw new InvalidOperationException("먼저 Koharu 프로젝트를 읽어야 함");
@@ -441,7 +443,7 @@ public sealed class Pipeline
     {
         var d = Need.Data;
         var file = Record?.File ?? "";
-        if (!System.IO.File.Exists(file)) throw new InvalidOperationException("Koharu 프로젝트 파일을 찾지 못했습니다. [코하루 프로젝트 열기]를 한 번 누른 뒤 다시 하세요.");
+        if (!System.IO.File.Exists(file)) throw new InvalidOperationException("Koharu 프로젝트 파일을 찾지 못했습니다. [코하루 연결]을 한 번 누른 뒤 다시 하세요.");
         if (threshold <= 0 || threshold >= 1) throw new InvalidOperationException("임곗값은 0과 1 사이로 넣으세요");
         var pages = (pageIndexes ?? Enumerable.Range(0, d.Pages.Count).ToList()).Where(i => i >= 0 && i < d.Pages.Count).Distinct().ToList();
         if (pages.Count == 0) throw new InvalidOperationException("다시 스캔할 쪽이 없습니다");
@@ -1021,6 +1023,17 @@ public sealed class Pipeline
                     Tall = b.Box is { } bx && bx.H > bx.W, Cry = BlockInfo.LooksLikeCry(b.Source) };
                 if (carrot != null && carrot.TryGetValue(b.Id, out var cf)) (item.Family, item.Weight, item.File) = cf;
                 if (dna != null && dna.TryGetValue(b.Id, out var df)) (item.Family, item.Weight, item.File, item.FileIndex) = df;
+                // 이 글꼴로는 보이지 않는 글자(명품명조의 큥 등)가 있으면 그 블록만 나오는 글꼴로 바꾼다(사용자 지적 2026-12-24)
+                var blanks = FontMetrics.Load(item.File ?? (b.InBalloon ? ts.BalloonFile : ts.OtherFile), item.File != null ? item.FileIndex : 0).Blanks(text);
+                if (blanks.Length > 0)
+                {
+                    if (FallbackFonts.For(text, b.InBalloon) is { } alt)
+                    {
+                        (item.Family, item.Weight, item.File) = alt; item.FileIndex = 0;
+                        Say("apply", $"{b.Page + 1}쪽 #{b.No}: 글꼴에 모양이 없는 글자({blanks})가 있어 {alt.Family}로 바꿈");
+                    }
+                    else Say("apply", $"{b.Page + 1}쪽 #{b.No}: 글꼴에 모양이 없는 글자({blanks})가 있지만 대신 쓸 글꼴이 없음");
+                }
                 // 장평·자간: 원문에서 잰 값을 이 블록이 쓸 글꼴에 맞춘다. 사용자가 Koharu에서 돌리거나 늘인 글은 변형을 건드리지 않게 자간만 맞춘다.
                 if (spacing != null)
                 {
@@ -1537,4 +1550,10 @@ public sealed class Pipeline
         Say("export", $"내보내기 끝: {n}개");
         return n;
     }
+}
+
+/// <summary>Koharu에 연결됐지만 열린 프로젝트가 없거나 쪽이 없다.</summary>
+public sealed class NoProjectException : InvalidOperationException
+{
+    public NoProjectException() : base("Koharu에 열린 프로젝트가 없거나 쪽이 없습니다") { }
 }

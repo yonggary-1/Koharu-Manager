@@ -207,6 +207,7 @@ public sealed class MainForm : Form
             {
                 // 켤 때: 데이터 파일의 프로젝트 중 Koharu 프로젝트 파일이 없어진 것을 알려 지울지 묻게 한다
                 var missing = await Task.Run(() => Migrate.MissingProjects(_store, ProjectsDir));
+                var last = Migrate.LastOpened(_store)?.Key;   // 마지막으로 연 프로젝트가 지워졌으면 화면이 따로 알린다(사용자 지시 2026-12-24)
                 return new JsonObject
                 {
                     ["prevKeys"] = ToNode(_settings.PrevKeys),
@@ -217,7 +218,7 @@ public sealed class MainForm : Form
                     ["models"] = ToNode(_settings.Models.Select(m => m.Name)),
                     ["dataFile"] = _store.Path,
                     ["version"] = typeof(MainForm).Assembly.GetName().Version?.ToString(2) ?? "",
-                    ["missing"] = ToNode(missing.Select(m => new { m.Key, m.Name, m.File, m.Saved })),
+                    ["missing"] = ToNode(missing.Select(m => new { m.Key, m.Name, m.File, m.Saved, Last = m.Key == last })),
                     ["migrated"] = _migrated == null ? null : ToNode(new { _migrated.Settings, _migrated.Projects, _migrated.Found, _migrated.Missing }),
                 };
             }
@@ -236,7 +237,12 @@ public sealed class MainForm : Form
             case "connect":
                 return await Long(async ct =>
                 {
-                    var p = await _pipe.Connect(ct);
+                    // Koharu가 꺼져 있으면 켠다. 연결은 됐는데 열린 프로젝트가 없으면 오류가 아니라 안내로 돌려준다
+                    var started = await KoharuApp.EnsureRunning(Path.Combine(_koharuDir, "koharu.exe"), _pipe.K,
+                        m => Post(new JsonObject { ["event"] = "progress", ["stage"] = "read", ["msg"] = m }), ct);
+                    Koharu.ProjectSummary p;
+                    try { p = await _pipe.Connect(ct); }
+                    catch (NoProjectException) { return new JsonObject { ["noProject"] = true, ["started"] = started }; }
                     var d = _pipe.Session!.Data;
                     return new JsonObject
                     {

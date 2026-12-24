@@ -85,12 +85,28 @@ public sealed class FontSet
     public bool FontDna { get; set; }
 }
 
+/// <summary>고른 글꼴에 모양이 없는 글자가 든 블록에 대신 쓸 글꼴. 앞에서부터 그 글을 모두 그릴 수 있는 것을 쓴다.</summary>
+public static class FallbackFonts
+{
+    // Noto 명조 500이 THE명품명조2B와 획 굵기가 가장 비슷하다
+    static readonly (string Family, int Weight, string File)[] Serif = { ("Noto Serif KR", 500, @"C:\Windows\Fonts\NotoSerifKR-VF.ttf"), ("Batang", 400, @"C:\Windows\Fonts\batang.ttc") };
+    static readonly (string Family, int Weight, string File)[] Sans = { ("Noto Sans KR", 500, @"C:\Windows\Fonts\NotoSansKR-VF.ttf"), ("Malgun Gothic", 400, @"C:\Windows\Fonts\malgun.ttf") };
+
+    /// <summary>글을 모두 그릴 수 있는 설치 글꼴. 말풍선 안은 명조, 밖은 고딕부터 본다. 없으면 null.</summary>
+    public static (string Family, int Weight, string File)? For(string text, bool balloon)
+    {
+        foreach (var f in balloon ? Serif.Concat(Sans) : Sans.Concat(Serif))
+            if (File.Exists(f.File) && FontMetrics.Load(f.File).Blanks(text).Length == 0) return f;
+        return null;
+    }
+}
+
 /// <summary>TTF 글꼴 파일에서 글자 폭과 한글 잉크 높이만 읽는다(OS 무관, 커닝 없음).</summary>
 public sealed class FontMetrics
 {
     readonly byte[] _b;
     readonly ushort[] _adv;
-    readonly int _upem, _cmap, _cmapFmt;
+    readonly int _upem, _cmap, _cmapFmt, _glyf, _loca, _locFmt;
     readonly Dictionary<int, int> _glyphCache = new();
     /// <summary>한글 글자 잉크 높이 / 글꼴 크기.</summary>
     public double InkRatio { get; }
@@ -140,6 +156,7 @@ public sealed class FontMetrics
         InkRatio = 0.95;
         if (t.TryGetValue("glyf", out var glyf) && t.TryGetValue("loca", out var loca))
         {
+            (_glyf, _loca, _locFmt) = (glyf, loca, locFmt);
             int top = int.MinValue, bot = int.MaxValue;
             foreach (var c in "가나다라마바사아자차카타파하")
             {
@@ -187,6 +204,30 @@ public sealed class FontMetrics
         _glyphCache[cp] = g;
         return g;
     }
+
+    /// <summary>
+    /// 글자표에는 있는데 모양이 비어 있는 글자(보이지 않음). Koharu는 글꼴에 있는 글자로 알고 다른 글꼴로 바꾸지 않아 빈칸이 된다.
+    /// THE명품명조2B는 KS X 1001에 없는 한글 8,822자(큥 등)가 크기 0인 점 하나로만 되어 있다(2026-12-24). 표에 아예 없는 글자는 Koharu가 다른 글꼴로 그리므로 세지 않는다.
+    /// </summary>
+    public bool Blank(int cp)
+    {
+        if (_glyf == 0 || cp is 0x3164 or 0x115F or 0x1160 or 0xFFA0) return false;   // 윤곽선 표가 없는 글꼴은 알 수 없다. 원래 안 보이는 한글 채움 글자는 뺀다
+        var s = char.ConvertFromUtf32(cp);
+        if (!char.IsLetterOrDigit(s, 0) && !char.IsPunctuation(s, 0) && !char.IsSymbol(s, 0)) return false;
+        lock (_glyphCache)
+        {
+            int g = Glyph(cp);
+            if (g == 0) return false;
+            int o0 = _locFmt == 0 ? U16(_loca + 2 * g) * 2 : (int)U32(_loca + 4 * g);
+            int o1 = _locFmt == 0 ? U16(_loca + 2 * g + 2) * 2 : (int)U32(_loca + 4 * g + 4);
+            if (o1 <= o0) return true;
+            int at = _glyf + o0;   // 윤곽선 테두리: 왼쪽 +2, 아래 +4, 오른쪽 +6, 위 +8
+            return S16(at + 6) <= S16(at + 2) || S16(at + 8) <= S16(at + 4);
+        }
+    }
+
+    /// <summary>글에서 이 글꼴로는 보이지 않는 글자(겹치지 않게).</summary>
+    public string Blanks(string text) => string.Concat(text.EnumerateRunes().Where(r => Blank(r.Value)).Distinct());
 
     /// <summary>글자 폭(글꼴 크기 1 기준). 글꼴에 없는 글자는 전각 폭으로 본다.</summary>
     public double Advance(int cp)

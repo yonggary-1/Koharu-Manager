@@ -10,6 +10,7 @@ namespace KoharuManager.Core;
 /// Koharu는 설정 파일을 켤 때 한 번만 읽는다(2026-12-17 시험: 켠 채로 파일만 0.6 → 0.3으로 바꾸면 15쪽 블록 2개 그대로,
 /// 다시 켜면 6개). 바깥 명령(MCP)에는 설정을 바꾸는 명령이 없다. Koharu 설정 화면에서 바꾸면 바로 쓰이고 이 파일에도 바로 저장되므로,
 /// 다시 스캔은 KoharuUi로 설정 화면을 조작하고 이 파일은 결과 확인에만 쓴다(Close·Open·SetTextThreshold는 지금 쓰지 않음).
+/// [코하루 연결]은 Koharu가 꺼져 있으면 EnsureRunning으로 켠다(사용자 지시 2026-12-24).
 /// </summary>
 public static class KoharuApp
 {
@@ -84,6 +85,49 @@ public static class KoharuApp
             if (DateTime.Now > until) throw new InvalidOperationException("Koharu가 꺼지지 않았습니다. Koharu에 저장을 묻는 창 등이 떠 있는지 보고 다시 하세요.");
             await Task.Delay(300, ct);
         }
+    }
+
+    /// <summary>
+    /// Koharu에 연결한다. 꺼져 있으면 exe를 켜고 연결될 때까지 기다린다. 새로 켰으면 true.
+    /// 이미 켜져 있으면(막 켜지는 중일 수 있음) 잠깐만 기다리고, 끝내 연결되지 않으면 오류. Koharu를 두 번 켜지 않는다.
+    /// </summary>
+    public static async Task<bool> EnsureRunning(string exe, KoharuClient k, Action<string>? say, CancellationToken ct,
+        int startWaitSec = 120, int runningWaitSec = 20)
+    {
+        async Task<bool> Try()
+        {
+            try { await k.Init(ct); return true; }
+            catch (Exception e) when (e is HttpRequestException or InvalidOperationException || e is OperationCanceledException && !ct.IsCancellationRequested) { return false; }
+        }
+        if (await Try()) return false;
+        bool started = false;
+        if (!IsRunning())
+        {
+            if (!File.Exists(exe)) throw new InvalidOperationException($"Koharu 실행 파일이 없습니다: {exe}");
+            say?.Invoke("Koharu를 켜는 중");
+            try { using var p = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)! }); }
+            catch (System.ComponentModel.Win32Exception e) { throw new InvalidOperationException("Koharu를 켜지 못했습니다: " + e.Message); }
+            started = true;
+        }
+        else say?.Invoke("Koharu가 연결을 받기를 기다리는 중");
+        var begin = DateTime.Now; var seen = begin;
+        while (true)
+        {
+            await Task.Delay(500, ct);
+            if (await Try()) return started;
+            if (IsRunning()) seen = DateTime.Now;
+            else if ((DateTime.Now - seen).TotalSeconds > 15) throw new InvalidOperationException("Koharu가 켜지다가 꺼졌습니다. Koharu를 직접 켜 보세요.");
+            if ((DateTime.Now - begin).TotalSeconds > (started ? startWaitSec : runningWaitSec))
+                throw new InvalidOperationException(started ? "Koharu를 켰지만 연결되지 않습니다. Koharu 창이 다 뜬 뒤 [코하루 연결]을 다시 누르세요."
+                    : "Koharu가 켜져 있지만 연결되지 않습니다. Koharu를 껐다 켠 뒤 다시 하세요.");
+        }
+    }
+
+    static bool IsRunning()
+    {
+        var ps = Process.GetProcessesByName("koharu");
+        foreach (var p in ps) p.Dispose();
+        return ps.Length > 0;
     }
 
     /// <summary>Koharu로 프로젝트 파일을 연다.</summary>

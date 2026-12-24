@@ -15,8 +15,25 @@ input, select, textarea { font:inherit; padding:3px 6px; border:1px solid var(--
 .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
 /* 창을 줄여도 가려지지 않게: 몸통은 세로 띠, 윗줄은 넘치면 다음 줄로, 본문은 남은 높이를 채운다 */
 body { display:flex; flex-direction:column; }
-#bar { display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center; padding:6px 10px; background:var(--card); border-bottom:1px solid var(--line); min-height:46px; flex-shrink:0; }
-#nav { display:inline-flex; flex-wrap:wrap; gap:6px; align-items:center; }
+#bar { padding:6px 10px; background:var(--card); border-bottom:1px solid var(--line); flex-shrink:0; }
+.barRow { display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center; min-height:34px; }
+#barTop { display:flex; gap:8px; align-items:flex-start; }
+#barTop > .barRow { flex:1; min-width:0; }
+#barTop > #btnSettings { margin-top:2px; }
+#barTop + .barRow { margin-top:6px; padding-top:6px; border-top:1px solid #eeede8; }
+.barRow button, .barRow .chk { white-space:nowrap; }
+.barGroup { display:inline-flex; gap:8px; align-items:center; }
+.barGroup:not(:has(> :not(.hide))) { display:none; }   /* 안의 버튼이 모두 숨으면 칸막이 줄도 숨김 */
+.barGroup + .barGroup { padding-left:10px; border-left:1px solid var(--line); }
+#proj { flex:1 1 160px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#foot { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); z-index:20; display:flex; flex-direction:column; gap:8px; align-items:center; pointer-events:none; }
+#work { display:flex; gap:16px; align-items:center; width:min(460px, 92vw); padding:12px 16px; background:var(--card); border:1px solid #b9b7b0; border-radius:10px; box-shadow:0 6px 24px rgba(0,0,0,.25); pointer-events:auto; }
+.workText { flex:1; min-width:0; overflow-wrap:anywhere; }
+#note { max-width:min(640px, 92vw); padding:8px 16px; background:#333; color:#fff; border-radius:8px; box-shadow:0 4px 16px rgba(0,0,0,.25); }
+#msg { position:fixed; inset:0; background:rgba(0,0,0,.4); display:flex; align-items:center; justify-content:center; z-index:30; }
+#msg .dlg { max-width:min(560px, 94vw); }
+#msgBody div { margin:4px 0; overflow-wrap:anywhere; }
+#msgBody.err { color:var(--danger); }
 #pageNo { width:64px; text-align:right; }
 .seg button { border-radius:0; margin-left:-1px; }
 .seg button:first-child { border-radius:6px 0 0 6px; }
@@ -125,12 +142,9 @@ button.toggle.pressed { background:#d9d7d0; border-color:#8f8d86; box-shadow:ins
 .cnote { margin-top:4px; color:#1d4e7a; }
 /* 윗줄: 단추·체크 글이 두 줄로 꺾이지 않게, 긴 상태 글과 프로젝트 글은 줄여 보인다 */
 #bar button, #bar .chk, #pageCount { white-space:nowrap; flex-shrink:0; }
-#bar #status, #bar #proj { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:0 1 auto; }
 #bar .seg { display:inline-flex; flex-shrink:0; }
-#bar #outGroup { display:inline-flex; gap:8px; align-items:center; flex-shrink:0; }   /* 내보내기·반영·저장 방식은 한 줄에 함께 */
 #bar #exportMode { gap:8px; align-items:center; white-space:nowrap; }
 #bar #exportMode label { display:inline-flex; align-items:center; gap:3px; cursor:pointer; }
-#bar #status { min-width:120px; }
 /* 좁은 창: 그림과 고르기 목록을 위아래로 */
 @media (max-width: 760px) { #pick { flex-direction:column; } #left, #right { width:100%; flex:1; min-height:0; } #left { border-right:none; border-bottom:1px solid var(--line); } }
 button.primary:disabled { background:#a9c2e4; border-color:#a9c2e4; color:#fff; cursor:default; }

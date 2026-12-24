@@ -500,7 +500,7 @@ foreach (var step in args.Skip(1).Where(a => !a.StartsWith("offline=")))
         }
         case "reinit":
         {
-            // 시험: 무효한 연결 번호를 들고 다시 연결한다(Koharu를 다시 켠 뒤 [코하루 프로젝트 열기]와 같은 상황)
+            // 시험: 무효한 연결 번호를 들고 다시 연결한다(Koharu를 다시 켠 뒤 [코하루 연결]와 같은 상황)
             typeof(KoharuClient).GetField("_session", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(pipe.K, "stale-session-0000");
             await pipe.K.Init(ct);
             T($"무효한 번호로 다시 연결: 됨, Koharu {pipe.K.ServerVersion}");
