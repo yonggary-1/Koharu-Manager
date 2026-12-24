@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Koharu Manager, Copyright (C) 2026 yonggary-1
+// Adapted from the text-layout code of CarrotMangaTranslator 3.11.1 by ucx0204 (GPL-3.0-only),
+// https://github.com/ucx0204/CarrotMangaTranslator. Ported to C# and modified since 2026-12-15.
+// This program comes with ABSOLUTELY NO WARRANTY. See the LICENSE file.
+
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -225,6 +231,10 @@ public static class Typeset
         public double Sx = 1, Track;
         /// <summary>손으로 정한 쓰기 방향: true 세로, false 가로, null이면 자동.</summary>
         public bool? Force;
+        /// <summary>원문 상자가 세로로 긴 블록(높이가 폭보다 큼). 이런 블록만 가로와 세로를 견준다.</summary>
+        public bool Tall;
+        /// <summary>원문이 감탄사·기합·신음·비명 무리인지. 세로로 긴 블록이면 견주지 않고 세로로 놓는다.</summary>
+        public bool Cry;
         /// <summary>자동으로 정했다면 세로쓰기였을지(Force와 상관없이).</summary>
         internal bool AutoVertical;
         internal FontMetrics F = null!;
@@ -425,9 +435,21 @@ public static class Typeset
     /// 줄 하나의 폭: 줄 가운데 높이에서 잰 말풍선 폭(사용자 지시 2026-12-17). 전에는 줄 높이 안에서 가장 좁은 곳의 폭을 써서
     /// 둥근 말풍선이 실제보다 좁게 잡혔다. 줄 위끝·아래끝이 말풍선 밖이면(줄이 말풍선을 벗어나면) 쓰지 않는다.
     /// </summary>
-    static double? BandWidth(List<(double X, double Y)> pts, double y0, double y1)
+    /// <param name="whole">세로쓰기 글자를 키울 때: 글자 폭 전체에서 말풍선 안쪽인 길이를 쓴다. 열이 이 길이를 넘으면 Koharu가 글을 가운데가 아닌
+    /// 곳에 놓아 말풍선 밖으로 나간다(2026-12-24 실측: 같은 글이 62px까지는 가운데, 66px부터 40px 위로 튐).</param>
+    static double? BandWidth(List<(double X, double Y)> pts, double y0, double y1, bool whole = false)
     {
         if (CrossAt(pts, y0 + (y1 - y0) * 0.02) == null || CrossAt(pts, y0 + (y1 - y0) * 0.98) == null) return null;
+        if (whole)
+        {
+            double lo = double.MinValue, hi = double.MaxValue;
+            for (int i = 0; i <= 12; i++)
+            {
+                if (CrossAt(pts, y0 + (y1 - y0) * (0.02 + 0.08 * i)) is not { } c) return null;
+                lo = Math.Max(lo, c.lo); hi = Math.Min(hi, c.hi);
+            }
+            return hi > lo ? hi - lo : null;
+        }
         var r = CrossAt(pts, (y0 + y1) / 2);
         return r != null && r.Value.hi > r.Value.lo ? r.Value.hi - r.Value.lo : null;
     }
@@ -448,7 +470,7 @@ public static class Typeset
     /// 글자 높이(em) + (n−1)×줄 간격으로 잰다(사용자 지시 2026-12-17). 전에는 n×줄 간격이라 첫 줄 위·끝 줄 아래의
     /// 줄 간격 여분(0.18em)까지 요구해, 한 줄짜리도 글자 크기의 1.18배 공간이 있어야 들어갔다.
     /// </summary>
-    static List<double[]> SlotPlans(Shape shape, double lh, double em, int maxLines)
+    static List<double[]> SlotPlans(Shape shape, double lh, double em, int maxLines, bool whole = false)
     {
         var plans = new List<double[]>();
         int Fit(double h) => h < em ? 0 : (int)Math.Floor((h - em) / lh + 1e-9) + 1;
@@ -472,7 +494,7 @@ public static class Typeset
                 var slots = new double[n]; bool ok = true;
                 for (int k = 0; k < n && ok; k++)
                 {
-                    var w = BandWidth(pts, y0 + k * lh, y0 + k * lh + em);
+                    var w = BandWidth(pts, y0 + k * lh, y0 + k * lh + em, whole);
                     if (w == null) ok = false; else slots[k] = w.Value;
                 }
                 if (ok) plans.Add(slots);
@@ -567,7 +589,7 @@ public static class Typeset
         _ => s,
     };
 
-    static Result? LayoutAt(Item it, int size, bool split, double lineHeight, bool vertical = false)
+    static Result? LayoutAt(Item it, int size, bool split, double lineHeight, bool vertical = false, bool whole = false)
     {
         var g = it.Text.EnumerateRunes().Select(r => r.Value).Where(c => c != '\r').ToArray();
         if (g.Length == 0) return null;
@@ -576,7 +598,7 @@ public static class Typeset
         var adv = g.Select(c => c == '\n' ? 0 : !vertical ? it.F.Advance(c) * it.Sx + it.Track : c is '.' or ',' or '·' or '・' ? it.F.Advance(c) : 1.0).ToArray();
         double lh = size * lineHeight;
         Result? best = null;
-        foreach (var slots in SlotPlans(vertical ? Turn(it.Shape) : it.Shape, lh, size, g.Count(c => !Space(c))))
+        foreach (var slots in SlotPlans(vertical ? Turn(it.Shape) : it.Shape, lh, size, g.Count(c => !Space(c)), whole))
         {
             if (best != null && best.Splits == 0 && best.Fragments == 0 && slots.Length > best.Lines.Count) break;
             var r = Wrap(g, adv, size, slots, lh, split);
@@ -665,19 +687,18 @@ public static class Typeset
             }
         }
 
-        // 세로쓰기 전환(사용자 기준 2026-12-17): 가로로 놓은 결과가 좁은 곳에 억지로 넣은 꼴이면 세로로 다시 놓는다.
-        // 세로 크기는 가로가 쓴 크기 상한(Cap)과 시작값 중 큰 값에서 시작해 들어가는 가장 큰 크기, 끊김이 있으면 80%까지 끊김 없는 안을 찾는다.
-        // 세로로도 들어가지 않거나 세로 크기가 가로보다 작으면 가로 그대로 둔다.
-        // 손으로 방향을 정한 블록은 그 방향을 따른다(사용자 지시 2026-12-23): 가로면 세로로 바꾸지 않고, 세로면 세로가 더 작아져도 바꾼다.
-        // 자동으로는 가로였을 블록을 세로로 놓을 때는 옆 블록과 크기가 벌어지지 않게 가로와 같은 상한(Cap)에서 시작한다.
+        // 세로쓰기 전환. 원문 상자가 세로로 긴 블록은 가로와 세로를 같은 크기 상한(Cap, 적어도 시작 크기 하한 40)으로 놓아 보고 견준다(PrefersVertical, 사용자 기준 2026-12-23).
+        // 가로로 놓은 결과가 좁은 곳에 억지로 넣은 꼴이면 상자 모양과 상관없이 세로로 다시 놓는다(NeedsVertical, 2026-12-17). 이때 세로가 더 작아지면 가로 그대로 둔다.
+        // 손으로 방향을 정한 블록은 그 방향을 따른다(사용자 지시 2026-12-23).
+        // 세로로 정한 블록은 들어가는 한 원문 글자 크기까지 키운다(2026-12-23). 키우느라 끊김·조각·줄이 늘거나, 열이 글자 폭 전체에서 잰 말풍선 안쪽을 넘으면 키우지 않는다.
         foreach (var it in items)
         {
             if (!vertical || it.Res == null) continue;
-            bool needs = NeedsVertical(it);
-            if (!needs && it.Force != true) continue;
-            int start = Math.Max(Math.Max(needs ? Start(it) : ts.StartFloor, it.Cap), ts.MinSize);
+            bool narrow = NeedsVertical(it), needs = !it.Tall && narrow;
+            if (!needs && !it.Tall && it.Force != true) continue;
+            int full = Math.Max(Math.Max(Start(it), it.Cap), ts.MinSize);
             (int s, Result r)? b = null;
-            for (int s = start; s >= ts.MinSize; s--) { var r = LayoutAt(it, s, true, ts.LineHeight, true); if (r != null) { b = (s, r); break; } }
+            for (int s = needs ? full : Math.Max(Math.Max(it.Cap, ts.StartFloor), ts.MinSize); s >= ts.MinSize; s--) { var r = LayoutAt(it, s, true, ts.LineHeight, true); if (r != null) { b = (s, r); break; } }
             if (b == null) continue;
             var (bs, br) = b.Value;
             if (mode != "carrot100" && (br.Splits > 0 || br.Fragments > 0))
@@ -685,8 +706,13 @@ public static class Typeset
                 int floor = Math.Max(12, (int)Math.Ceiling(bs * 0.8));
                 for (int s = bs; s >= floor; s--) { var r = LayoutAt(it, s, false, ts.LineHeight, true); if (r != null) { (bs, br) = (s, r); break; } }
             }
-            it.AutoVertical = needs && bs >= it.Size;   // 세로가 가로보다 작아지면 가로 그대로(사용자 결정 2026-12-17)
+            it.AutoVertical = (narrow && bs >= it.Size) || (it.Tall && PrefersVertical(it, bs, br));
             if (!(it.Force ?? it.AutoVertical)) continue;
+            for (int s = full; s > bs; s--)
+            {
+                var r = LayoutAt(it, s, true, ts.LineHeight, true, whole: true);
+                if (r != null && r.Splits <= br.Splits && r.Fragments <= br.Fragments && r.Lines.Count <= br.Lines.Count) { (bs, br) = (s, r); break; }
+            }
             (it.Size, it.Res, it.Vertical) = (bs, br, true);
         }
 
@@ -705,8 +731,25 @@ public static class Typeset
             it.File != null ? it.Family! : it.Balloon ? ts.BalloonFamily : ts.OtherFamily, it.Balloon, it.File != null ? it.Weight : ts.Weight, it.Vertical, it.Vertical ? 1 : it.Sx, it.Vertical ? 0 : it.Track, it.AutoVertical)).ToList();
     }
 
+    /// <summary>세로 글자가 가로보다 작아져도 세로로 놓는 한도(가로 크기에 대한 비율). 가로로 놓으면 낱말이 끊길 때만 쓴다.</summary>
+    public const double VerticalShrink = 0.8;
+
     /// <summary>
-    /// 가로 결과를 세로쓰기로 바꿀지. ① 크기가 VerticalBelowSize 미만, ② 모든 줄이 두 글자 이하로 끊기고(여러 줄)
+    /// 원문 상자가 세로로 긴 블록을 세로로 놓을지(사용자 기준 2026-12-23). 가로 결과(it)와 같은 크기 상한으로 놓아 본 세로 결과(size, v)를 견준다.
+    /// 감탄사 무리는 세로. ① 줄넘김이 없어지거나 1회로 줄고 글자가 작아지지 않으면 세로. ② 글자가 커지고 줄넘김이 늘지 않으면 세로.
+    /// ③ ①처럼 줄지만 글자가 작아지면, 가로에서 낱말이 끊기고 세로 크기가 가로의 80% 이상일 때만 세로. 나머지는 가로.
+    /// </summary>
+    static bool PrefersVertical(Item it, int size, Result v)
+    {
+        if (it.Cry) return true;
+        int hb = it.Res!.Lines.Count - 1, vb = v.Lines.Count - 1;
+        bool fewer = vb < hb && vb <= 1;
+        if (size >= it.Size) return fewer || (size > it.Size && vb <= hb);
+        return fewer && it.Res.Splits > 0 && size >= it.Size * VerticalShrink;
+    }
+
+    /// <summary>
+    /// 가로 결과를 세로쓰기로 바꿀지(원문 상자 모양과 상관없음). ① 크기가 VerticalBelowSize 미만, ② 모든 줄이 두 글자 이하로 끊기고(여러 줄)
     /// 문장부호·띄어쓰기를 뺀 글자가 VerticalOverLetters보다 많음.
     /// </summary>
     static bool NeedsVertical(Item it)

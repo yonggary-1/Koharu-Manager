@@ -159,7 +159,7 @@ async function openPick() {
 function choiceOf(id) { return st.data.choices[id] || { pick: 0, custom: null }; }
 function allSame(b) {
   const c = st.data.candidates[b.id] || [];
-  return c.length > 0 && c.every((x) => x === c[0]) && !choiceOf(b.id).custom;   // 아직 번역이 없는 블록은 숨기지 않는다
+  return c.length > 0 && c.every((x) => x === c[0]) && !choiceOf(b.id).custom;   // 아직 번역이 없는 블록은 줄이지 않는다
 }
 // 빠진 블록: 번역하지 않고 Koharu에서 숨겨 원래 그림을 남긴다(직접 고친 글이 있으면 그 글을 넣는다)
 function isSkipped(b) { return b.skipped; }
@@ -326,7 +326,7 @@ function renderBoxes() {
     const d = document.createElement('div');
     d.className = 'box' + (allSame(b) ? ' same' : '') + (pskip || isSkipped(b) ? ' skip' : '') + (isAdded(b.id) ? ' added' : '') + (isSmall(b.id) ? ' small' : '') + (st.sel === b.id ? ' sel' : '');
     if (isSmall(b.id)) d.title = `식자 ${st.data.typesetSmall[b.id]}px: 시작 크기 하한(40) 아래로 줄여 놓음`;
-    if (onlyDiff && allSame(b) && !isSkipped(b)) d.style.opacity = '0.7';   // 숨긴 번역: 녹색이 회색(뺀 블록)과 헷갈리지 않게 너무 옅게 하지 않는다
+    if (onlyDiff && allSame(b) && !isSkipped(b)) d.style.opacity = '0.7';   // 줄인 번역: 녹색이 회색(뺀 블록)과 헷갈리지 않게 너무 옅게 하지 않는다
     Object.assign(d.style, { left: b.box.x * k + 'px', top: b.box.y * k + 'px', width: b.box.w * k + 'px', height: b.box.h * k + 'px' });
     d.innerHTML = `<span>${b.no}</span>`;
     d.onclick = () => select(b.id, true);
@@ -350,21 +350,23 @@ function select(id, scroll) {
   if (scroll) document.querySelector(`.blk[data-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
+// 동일 번역 축소: 모든 모델의 번역이 같은 블록은 후보와 [직접 고치기] 칸을 접어 한 칸으로 보인다(단추는 그대로)
+function isFolded(b) { return $('onlyDiff').checked && allSame(b) && !isSkipped(b); }
+
 function renderList() {
-  const list = $('list'), onlyDiff = $('onlyDiff').checked, models = st.data.models;
+  const list = $('list'), models = st.data.models;
   list.innerHTML = '';
   if (pageSkipped(st.page)) {
     list.innerHTML = `<div class="same-note">이 쪽은 번역하지 않습니다. 반영할 때 Koharu의 이 쪽(블록 ${st.blocksByPage[st.page].length}개)은 건드리지 않습니다.<br>위의 [이 쪽 번역 안 함] 단추를 다시 눌러 올리면 다시 고를 수 있습니다.</div>`;
     return;
   }
-  let hidden = 0;
   for (const b of st.blocksByPage[st.page]) {
     const cands = st.data.candidates[b.id] || [];
     const ch = choiceOf(b.id);
     const skip = isSkipped(b);
-    if (onlyDiff && allSame(b) && !skip) { hidden++; continue; }
+    const fold = isFolded(b);
     const el = document.createElement('div');
-    el.className = 'blk' + (st.sel === b.id ? ' sel' : '') + (skip ? ' skip' : '');
+    el.className = 'blk' + (st.sel === b.id ? ' sel' : '') + (skip ? ' skip' : '') + (fold ? ' fold' : '');
     el.dataset.id = b.id;
     // 같은 번역을 낸 후보는 한 줄로 묶는다
     const groups = [];
@@ -372,7 +374,7 @@ function renderList() {
     const added = isAdded(b.id);
     const where = (added ? '<span class="tag added" title="[글자 블록 추가]로 넣은 블록">넣은 블록</span>' : '')
       + (b.isSfx ? '<span class="tag">효과음</span>' : b.inBalloon ? '' : '<span class="tag">말풍선 밖</span>');
-    el.innerHTML = `<div class="src"><b>#${b.no}</b><span>${esc(b.source) || '<i class="muted">(원문 없음)</i>'}</span>${where}<span class="grow"></span>
+    el.innerHTML = `<div class="src"><b>#${b.no}</b><span>${esc(b.source) || '<i class="muted">(원문 없음)</i>'}</span>${fold ? `<span class="same" title="모든 모델의 번역이 같습니다. 직접 고치려면 위의 [동일 번역 축소]를 푸세요">${esc(cands[0]) || '<i class="muted">(빈 번역)</i>'}</span>` : ''}${where}<span class="grow"></span>
       ${added ? '<button class="srcBtn" title="원문을 직접 고칩니다(Koharu 원문도 바뀜)">원문 고치기</button><button class="delBtn" title="넣은 블록을 Koharu와 목록에서 지웁니다">블록 지우기</button>' : ''}
       <button class="skipBtn" title="${skip ? '번역에 넣습니다(윗줄 [원문 다시 읽어 번역]을 누르면 후보가 생깁니다)' : '번역에서 빼고 원래 그림을 남깁니다'}">${skip ? '넣기' : '빼기'}</button>
       ${skip && ch.custom == null ? '' : '<button class="dirBtn"></button>'}
@@ -394,6 +396,12 @@ function renderList() {
       inp.oninput = () => typing(b.id, 0, inp.value);
       inp.onfocus = () => select(b.id, false);
       el.appendChild(inp);
+      el.querySelector('.zoom').onclick = (e) => { e.stopPropagation(); zoom(b.id); };
+      el.addEventListener('mousedown', () => select(b.id, false));
+      list.appendChild(el);
+      continue;
+    }
+    if (fold) {
       el.querySelector('.zoom').onclick = (e) => { e.stopPropagation(); zoom(b.id); };
       el.addEventListener('mousedown', () => select(b.id, false));
       list.appendChild(el);
@@ -422,7 +430,6 @@ function renderList() {
   }
   // 후보 칸에는 번호만 쓰므로 번호가 어느 모델인지 목록 맨 위에 한 번 적는다
   if (models.length) list.insertAdjacentHTML('afterbegin', `<div class="legend">${models.map((m, i) => `<span><b>${i + 1}</b> ${esc(m)}</span>`).join('')}</div>`);
-  if (hidden) list.insertAdjacentHTML('beforeend', `<div class="same-note">모든 모델의 번역이 같은 블록 ${hidden}개는 숨겼습니다(위의 [동일 번역 축소]를 풀면 보입니다).</div>`);
   if (!st.blocksByPage[st.page].length) list.innerHTML = '<div class="same-note">이 쪽에는 블록이 없습니다.</div>';
 }
 
@@ -517,7 +524,6 @@ function gotoHit(i) {
   st.hitIdx = (i + st.hits.length) % st.hits.length;
   const h = st.hits[st.hitIdx];
   if (h.page !== st.page) goPage(h.page);
-  if ($('onlyDiff').checked && allSame(st.blockById.get(h.block))) { $('onlyDiff').checked = false; renderList(); }
   select(h.block, true);
   renderHits();
   $('fList').querySelector('.hit.cur')?.scrollIntoView({ block: 'nearest' });
@@ -668,6 +674,7 @@ async function openSettings() {
       ${dnaHtml(dna)}
       <b>장평·자간</b> <span class="muted">원문에서 글자 폭(장평)과 글자 사이 빈틈(자간)을 재서 번역 글꼴에 맞춥니다. 자간은 벌려도 글자가 작아지지 않는 블록만 벌립니다. 한 줄에 들어가는 글자 수, 글자 크기, 줄 나누기 계산에도 들어갑니다. 세로쓰기로 바뀐 블록과 영문 원문은 글꼴 원래 값을 씁니다.</span>
       ${spacingHtml(spc)}
+      ${legalHtml(st.cfg.version)}
       <div class="row"><span class="grow"></span><button id="kSave" class="primary">저장</button><button onclick="closeModal()">취소</button></div>`);
     const keepScroll = (fn) => { const l = $('dlg').querySelector('.mlist'), y = l ? l.scrollTop : 0; fn(); render(); const n = $('dlg').querySelector('.mlist'); if (n) n.scrollTop = y; };
     $('dlg').querySelectorAll('.mAdd').forEach((b) => (b.onclick = () => keepScroll(() => {
@@ -697,6 +704,12 @@ async function openSettings() {
       try { carrot = await call('carrotFonts', args); } catch (e) { carrot = { error: e.message }; }
       if ($('dlg').querySelector('#carrotBox')) keepScroll(() => {});
     };
+    $('dlg').querySelectorAll('#legalBox button').forEach((b) => (b.onclick = async () => {
+      const pre = $('legalText');
+      if (!pre.classList.contains('hide') && pre.dataset.what === b.dataset.what) { pre.classList.add('hide'); return; }   // 한 번 더 누르면 접는다
+      try { pre.textContent = await call('legalText', { what: b.dataset.what }); } catch (e) { pre.textContent = e.message; }
+      pre.dataset.what = b.dataset.what; pre.classList.remove('hide'); pre.scrollTop = 0; pre.scrollIntoView({ block: 'nearest' });
+    }));
     const cDir = $('cDir'), cInstall = $('cInstall'), cRecheck = $('cRecheck'), cJudge = $('cJudge');
     if (cDir) cDir.onclick = async () => {
       try { if (await call('pickCarrotDir')) await reCarrot(); }
@@ -786,6 +799,19 @@ function dnaHtml(c) {
     <div class="muted">${index}</div>
     <div class="row"><button id="dIndex" ${c.model ? '' : 'disabled'}>후보 색인 다시 만들기</button>${c.wanted != null ? `<button id="dJudge" ${c.model ? '' : 'disabled'}>글꼴 다시 판단</button>` : ''}<span class="grow"></span></div>
     ${judged}
+  </div>`;
+}
+
+/** 설정 창의 라이선스 고지(GPL 버전 3의 5조 d항: 저작권, 보증 없음, 재배포 허용, 라이선스 보는 방법). */
+function legalHtml(version) {
+  return `<b>라이선스</b>
+  <div id="legalBox">
+    <div>Koharu Manager ${esc(version || '')} · Copyright (C) 2026 yonggary-1</div>
+    <div class="muted">이 프로그램은 자유 소프트웨어입니다. GNU 일반 공중 사용 허가서(GPL) 버전 3의 조건에 따라 다시 배포하거나 고칠 수 있습니다(GPL-3.0-only). 법이 허용하는 범위에서 어떤 보증도 하지 않습니다.</div>
+    <div class="muted">소스 코드: https://github.com/yonggary-1/Koharu-Manager</div>
+    <div class="muted">식자 계산은 당근망가번역기(CarrotMangaTranslator) 3.11.1(ucx0204, GPL-3.0-only)의 방식을 옮겨 2026년 12월 15일부터 고친 것입니다. 당근망가번역기, Koharu와 제휴 관계가 없습니다. https://github.com/ucx0204/CarrotMangaTranslator</div>
+    <div class="row"><button data-what="license">라이선스 전문</button><button data-what="notices">다른 저작물 고지</button></div>
+    <pre id="legalText" class="hide"></pre>
   </div>`;
 }
 

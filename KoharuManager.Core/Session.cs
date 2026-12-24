@@ -74,6 +74,19 @@ public sealed class BlockInfo
         return false;
     }
 
+    static readonly Regex Marks = new(@"[\s\p{P}\p{S}ー〜～ｰ]+");
+    static readonly Regex Repeat = new(@"(.)\1+");
+
+    /// <summary>
+    /// 감탄사·기합·신음·비명 꼴인지: 문장 부호·물결표·장음을 빼고 이어지는 같은 글자를 하나로 세었을 때 가나만 3자 이하(あっ, はぁ, きゃあああ).
+    /// 짧은 보통 말(でも, はい)도 조금 섞인다. 식자의 세로쓰기 판단에만 쓴다.
+    /// </summary>
+    public static bool LooksLikeCry(string text)
+    {
+        var s = Repeat.Replace(Marks.Replace(text, ""), "$1");
+        return s.Length is > 0 and <= 3 && s.All(c => c is >= 'ぁ' and <= 'ゖ' or >= 'ァ' and <= 'ヺ');
+    }
+
     /// <summary>번역에서 뺄 효과음: Koharu가 효과음으로 분류했거나, 말풍선 밖에서 효과음 꼴인 것.</summary>
     public bool IsSfx => Role is "sfx" or "onomatopoeia" || (!InBalloon && LooksLikeSfx(Source));
 }

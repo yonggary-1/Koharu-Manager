@@ -4,18 +4,45 @@ English | [한국어](README.ko.md)
 
 Koharu Manager is a companion program for [Koharu](https://github.com/koharu-rs/koharu), the manga translation app. It was made to get better Korean lettering and translations out of Koharu: it translates each page with up to three local models, lets you pick the best line for every speech balloon, and works out the font size, line breaks and text direction itself, so that Korean text does not shrink to an unreadable size in the tall, narrow balloons drawn for vertical Japanese.
 
+It builds on two programs: Koharu does the image work, and the lettering method comes from [CarrotMangaTranslator](https://github.com/ucx0204/CarrotMangaTranslator). See [How it uses Koharu and CarrotMangaTranslator](#how-it-uses-koharu-and-carrotmangatranslator).
+
 The user interface is in Korean, and the translation prompts are written for Japanese-to-Korean translation.
 
 ## Features
 
-- **Compare up to three models.** Every text block shows the candidates side by side. Pick one or type your own.
+- **Compare up to three models.** Every text block shows the candidates side by side. Pick one or type your own. Blocks on which all models agree are folded into a single row.
 - **One-button batch.** Text detection, OCR, text removal and translation run in order.
-- **Lettering calculated outside Koharu.** Words are split before the text is made smaller, dialogue on a page is kept at a similar size, wide balloons are filled, and narrow ones switch to vertical text. You can also switch each block by hand.
+- **Lettering calculated outside Koharu.** Words are split before the text is made smaller, dialogue on a page is kept at a similar size, wide balloons are filled, and blocks drawn tall in the original switch to vertical text when that means fewer line breaks or larger letters. Exclamations and cries in tall blocks are always vertical. You can also switch each block by hand.
 - **Font matching.** Chooses an installed Korean font that resembles the original lettering, using the optional FontDNA model or the font chooser of an installed CarrotMangaTranslator.
 - **Glyph width and letter spacing** measured from the original text.
 - **Glossary and notes for each work**, automatic name consistency, sound effect skipping, and find and replace.
 - **Fix missed text.** Rescan a page with a different detection threshold, or draw a box around text that Koharu missed.
 - **Export** to JPG files, a folder or a ZIP file.
+
+## How it uses Koharu and CarrotMangaTranslator
+
+| | Koharu | CarrotMangaTranslator |
+|---|---|---|
+| Needed? | Yes. It must be running with a project open. | No. Install it only if you want its font chooser. |
+| What it does here | Text detection, OCR, text removal, drawing the finished page and exporting it | Source of the lettering method; optionally chooses fonts |
+| How it is used | Through Koharu's local MCP server. Results are written into the open Koharu project. Rescanning also operates Koharu's own window. | The lettering method is ported to C# and built into this program. The font chooser and its fonts are read from your own installation. |
+
+**Koharu Manager itself** runs the translation models through `llama-server`, keeps the candidates and your choices, and calculates font size, line breaks, text direction, glyph width and letter spacing.
+
+### Features taken from CarrotMangaTranslator
+
+| CarrotMangaTranslator feature | How it is used here | Where you see it |
+|---|---|---|
+| Line breaking: fewest split words first, then no single-letter lines, then even line lengths | Ported to C# and modified | Every **식자** (lettering) setting except Koharu |
+| Line widths that follow the shape of the balloon | Ported and modified | Same |
+| Font size search: the largest size that fits, going down to 80% to avoid splitting a word | Ported and modified | 당근 100%, 당근 80%, and as the starting point of the recommended setting |
+| Matching the size of dialogue on a page | Ported in a simplified form | 당근 100%, 당근 80% |
+| Font chooser (`font-editorial`), an AI model that picks a font and weight for each block | Not included. The copy in your own installation is started as a separate program. | 당근 판단 in the **글꼴** (font) box |
+| 21 Korean fonts | Not included. Only their names are listed here; the files are read from your own installation. | Font section of the settings (⚙), which can install them for your Windows account |
+
+The recommended setting has its own page-wide size matching, balloon filling and automatic vertical text. These, and the matching of glyph width and letter spacing, are not from CarrotMangaTranslator. Its text detection, OCR, text removal, translation and user interface are not used.
+
+The font chooser needs an installation whose font model has already been downloaded. That folder is only read, never changed.
 
 ## Requirements
 
@@ -24,6 +51,7 @@ The user interface is in Korean, and the translation prompts are written for Jap
 - [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (x64)
 - Microsoft Edge WebView2 Runtime (already part of Windows 11)
 - `llama-server.exe` from [llama.cpp](https://github.com/ggml-org/llama.cpp/releases)
+- Optional: [CarrotMangaTranslator](https://github.com/ucx0204/CarrotMangaTranslator), only for its font chooser
 - At least one translation model in GGUF format, and a GPU with enough memory for it. Models downloaded by Koharu, LM Studio, Ollama or Lemonade are found automatically.
 - Rescanning needs the Korean text recognition feature of Windows and Koharu's interface set to Korean.
 
@@ -68,7 +96,9 @@ The package is written to `out\Koharu-Manager-win-x64.zip`. `.\publish.ps1 -Koha
 
 ## License
 
-Koharu Manager is licensed under the [GNU General Public License, version 3 only](LICENSE).
+Copyright (C) 2026 yonggary-1
+
+Koharu Manager is free software: you can redistribute it and modify it under the terms of the [GNU General Public License, version 3 only](LICENSE) (GPL-3.0-only). It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 
 The lettering calculation is adapted from [CarrotMangaTranslator](https://github.com/ucx0204/CarrotMangaTranslator) 3.11.1 (GPL-3.0-only) and has been modified since December 15, 2026. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for this and other third-party work.
 

@@ -7,10 +7,10 @@ It contains or uses the following third-party work.
 
 ### CarrotMangaTranslator (GPL-3.0-only)
 
-- Project: https://github.com/ucx0204/CarrotMangaTranslator
-- `KoharuManager.Core/Typeset.cs` is a C# adaptation of the text-layout method (line breaking and font-size search) of CarrotMangaTranslator 3.11.1.
-  It was ported and modified from 2026-12-15 on; page-wide size matching, filling of wide balloons, switching to vertical text, and glyph width and letter spacing were added.
-- `KoharuManager.Core/CarrotFonts.cs` lists the Korean fonts used by CarrotMangaTranslator, and `KoharuManager.Core/CarrotJudge.cs` talks to the font chooser of a separately installed copy.
+- Project: https://github.com/ucx0204/CarrotMangaTranslator (by ucx0204 and contributors)
+- `KoharuManager.Core/Typeset.cs` is a C# adaptation of the text-layout method (line breaking, line widths inside a balloon, font-size search, and a simplified form of its page-wide dialogue size matching) of CarrotMangaTranslator 3.11.1.
+  It was ported and modified from 2026-12-15 on; a separate page-wide size mode, filling of wide balloons, switching to vertical text, and glyph width and letter spacing were added.
+- `KoharuManager.Core/CarrotFonts.cs` lists the Korean fonts used by CarrotMangaTranslator, and `KoharuManager.Core/CarrotJudge.cs` starts the font chooser of a separately installed copy and selects the blocks to judge by the same rule.
 - The fonts and the font chooser themselves are not included here. They are read from the user's own CarrotMangaTranslator installation, and each font has its own license.
 
 ### Pillow (MIT-CMU)

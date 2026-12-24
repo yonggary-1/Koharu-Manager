@@ -216,6 +216,7 @@ public sealed class MainForm : Form
                     ["addBlockKeys"] = ToNode(_settings.AddBlockKeys),
                     ["models"] = ToNode(_settings.Models.Select(m => m.Name)),
                     ["dataFile"] = _store.Path,
+                    ["version"] = typeof(MainForm).Assembly.GetName().Version?.ToString(2) ?? "",
                     ["missing"] = ToNode(missing.Select(m => new { m.Key, m.Name, m.File, m.Saved })),
                     ["migrated"] = _migrated == null ? null : ToNode(new { _migrated.Settings, _migrated.Projects, _migrated.Found, _migrated.Missing }),
                 };
@@ -375,6 +376,13 @@ public sealed class MainForm : Form
                         a["quality"]?.GetValue<int>() ?? 92, ProjectsDir, ct);
                     return new JsonObject { ["path"] = path, ["files"] = files, ["changed"] = changed };
                 });
+            case "legalText":
+            {
+                // 설정의 라이선스 칸: 함께 넣은 라이선스 전문과 다른 저작물 고지를 보여 준다
+                var file = a["what"]?.GetValue<string>() switch { "license" => "LICENSE", "notices" => "THIRD_PARTY_NOTICES.md", _ => throw new ArgumentException("모르는 항목") };
+                var path = Path.Combine(HomeDir(), file);
+                return File.Exists(path) ? await File.ReadAllTextAsync(path) : throw new InvalidOperationException("파일을 찾지 못했습니다: " + path);
+            }
             case "pickFolder":
             {
                 using var dlg = new FolderBrowserDialog { Description = "JPG를 내보낼 폴더", UseDescriptionForTitle = true };

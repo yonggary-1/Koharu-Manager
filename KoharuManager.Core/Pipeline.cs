@@ -888,7 +888,8 @@ public sealed class Pipeline
                     shape = new Typeset.Rect(Num(bb["x"]) * bs + bc, Num(bb["y"]), Num(bb["width"]) * bs, Num(bb["height"]));
                 }
                 if (shape == null) continue;   // 틀을 모르면 Koharu에 맡긴다
-                var item = new Typeset.Item { Id = b.Id, Balloon = b.InBalloon, Src = b.SrcSize, Text = text, Shape = shape };
+                var item = new Typeset.Item { Id = b.Id, Balloon = b.InBalloon, Src = b.SrcSize, Text = text, Shape = shape,
+                    Tall = b.Box is { } bx && bx.H > bx.W, Cry = BlockInfo.LooksLikeCry(b.Source) };
                 if (carrot != null && carrot.TryGetValue(b.Id, out var cf)) (item.Family, item.Weight, item.File) = cf;
                 if (dna != null && dna.TryGetValue(b.Id, out var df)) (item.Family, item.Weight, item.File, item.FileIndex) = df;
                 // 장평·자간: 원문에서 잰 값을 이 블록이 쓸 글꼴에 맞춘다. 사용자가 Koharu에서 돌리거나 늘인 글은 변형을 건드리지 않게 자간만 맞춘다.

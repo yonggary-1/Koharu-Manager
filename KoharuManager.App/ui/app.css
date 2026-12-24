@@ -40,7 +40,7 @@ mark { background:var(--hit); }
 #boxes { position:absolute; inset:0; }
 .box { position:absolute; border:2px solid rgba(31,111,209,.75); border-radius:3px; cursor:pointer; }
 .box span { position:absolute; left:-2px; top:-20px; background:var(--accent); color:#fff; font-size:12px; padding:0 5px; border-radius:4px; }
-.box.same { border-color:rgba(46,160,67,.9); }   /* 숨긴 번역(모든 모델이 같아 목록에서 숨김): 녹색. 뺀 블록(.skip)은 회색 */
+.box.same { border-color:rgba(46,160,67,.9); }   /* 줄인 번역(모든 모델이 같음): 녹색. 뺀 블록(.skip)은 회색 */
 .box.same span { background:#2ea043; }
 .box.sel { border-color:#e0a100; box-shadow:0 0 0 3px rgba(224,161,0,.35); }
 .box.sel span { background:#e0a100; }
@@ -64,6 +64,9 @@ button.toggle.pressed { background:#d9d7d0; border-color:#8f8d86; box-shadow:ins
 .blk.sel { border-color:#e0a100; box-shadow:0 0 0 2px rgba(224,161,0,.3); }
 .blk .src { color:var(--muted); font-size:16px; margin-bottom:6px; display:flex; gap:8px; align-items:baseline; }
 .blk .src b { color:var(--text); }
+.blk.fold { padding:7px 14px; margin-bottom:8px; }
+.blk.fold .src { margin-bottom:0; }
+.blk.fold .src .same { color:var(--text); white-space:pre-wrap; padding-left:10px; border-left:3px solid #2e9e4f; }
 .cand { display:block; width:100%; text-align:left; margin:5px 0; padding:10px 12px; font-size:18px; line-height:1.5; white-space:pre-wrap; }
 .cand .tag { display:inline-block; min-width:22px; font-size:13px; font-weight:600; color:var(--muted); background:#eeede8; border-radius:4px; padding:0 5px; margin-right:10px; text-align:center; vertical-align:2px; }
 .cand.on { border:2px solid var(--accent); background:var(--accentBg); }
@@ -80,7 +83,7 @@ button.toggle.pressed { background:#d9d7d0; border-color:#8f8d86; box-shadow:ins
 .err { color:var(--danger); }
 /* 빠진 블록(번역 안 함, 원래 그림 남김) */
 .box.skip { border:2px dashed rgba(150,150,150,.8); }
-.box.added { border-color:rgba(130,80,223,.9); }   /* 넣은 블록: 보라(숨긴 번역의 녹색과 구별) */
+.box.added { border-color:rgba(130,80,223,.9); }   /* 넣은 블록: 보라(줄인 번역의 녹색과 구별) */
 .box.added span { background:#8250df; }
 .box.pend { border:2px dashed #e0a100; background:rgba(224,161,0,.15); pointer-events:none; }   /* 넣기 줄에서 기다리는 상자 */
 .box.pend span { background:#e0a100; }
@@ -104,7 +107,9 @@ button.toggle.pressed { background:#d9d7d0; border-color:#8f8d86; box-shadow:ins
 .mrow { display:flex; gap:8px; align-items:center; padding:2px 8px; border-bottom:1px solid #eee; }
 .mrow.on { background:var(--accentBg); }
 .mrow button { font-size:12px; padding:1px 8px; }
-#carrotBox { margin:4px 0 12px; }
+#carrotBox, #legalBox { margin:4px 0 12px; }
+#legalBox > div { user-select:text; }
+#legalText { max-height:260px; overflow:auto; white-space:pre-wrap; font-size:12px; border:1px solid var(--line); padding:8px; margin:8px 0 0; user-select:text; }
 .clist { max-height:30vh; overflow:auto; border:1px solid var(--line); border-radius:8px; margin:4px 0; }
 .crow { display:flex; gap:6px; align-items:center; padding:2px 8px; border-bottom:1px solid #eee; font-size:13px; }
 .crow .cname { min-width:12em; }
