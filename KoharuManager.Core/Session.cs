@@ -154,6 +154,10 @@ public sealed class SessionData
     public Dictionary<string, string> Directions { get; set; } = new();
     /// <summary>마지막 식자 계산이 (손으로 정한 것과 상관없이) 세로쓰기로 정한 블록. 화면의 가로/세로 단추가 지금 방향을 아는 데 쓴다.</summary>
     public List<string> TypesetVertical { get; set; } = new();
+    /// <summary>블록 ID → Koharu에 마지막으로 써 넣었거나 읽은 번역. [코하루에서 읽어오기]가 Koharu에서 고친 글을 가려내는 기준(사용자 지시 2026-12-24).</summary>
+    public Dictionary<string, WrittenText> Written { get; set; } = new();
+    /// <summary>번역 틀을 사용자가 Koharu에서 바꾼 블록. 말풍선 외곽선으로 다시 만들지 않고 그 틀을 그대로 쓴다.</summary>
+    public List<string> KoharuFrames { get; set; } = new();
 }
 
 /// <summary>일괄 바꾸기 되돌리기용: 바꾸기 전 블록의 후보와 직접 고친 글.</summary>

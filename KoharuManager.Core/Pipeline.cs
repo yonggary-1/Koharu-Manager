@@ -74,6 +74,15 @@ public sealed class Pipeline
         return p;
     }
 
+    /// <summary>프로젝트 닫기: 작업을 데이터 파일에 저장하고 연 프로젝트가 없는 상태로 돌아간다. Koharu는 건드리지 않는다. 닫은 프로젝트 이름.</summary>
+    public string Close()
+    {
+        var name = Record?.Name ?? "";
+        Session?.Flush();
+        Session = null; Record = null; Project = null; _fresh = null;
+        return name;
+    }
+
     /// <summary>세션에 있는 쪽 그림 사본이 없으면 Koharu에서 원본 그림을 다시 받는다.</summary>
     async Task EnsureImages(CancellationToken ct)
     {
@@ -106,7 +115,7 @@ public sealed class Pipeline
         if (p.Key == mine) return;
         var other = p.Pages == 0 ? "열린 프로젝트 없음" : $"「{RecordFor(p).Name}」";
         throw new InvalidOperationException($"Koharu에 다른 프로젝트({other})가 열려 있어 멈췄습니다. "
-            + $"[Koharu 읽기]를 눌러 바꾸거나, Koharu에서 「{Record?.Name}」을 다시 여세요.");
+            + $"Koharu에서 「{Record?.Name}」을 다시 열거나, [프로젝트 닫기]를 누른 뒤 [코하루 프로젝트 열기]로 바꾸세요.");
     }
 
     Session Need => Session ?? throw new InvalidOperationException("먼저 Koharu 프로젝트를 읽어야 함");
@@ -139,8 +148,12 @@ public sealed class Pipeline
             data.Blocks.AddRange(blocks);
             Say("read", $"쪽 읽기 {i + 1}/{p.PageList.Count}");
         }
+        // 처음 읽은 Koharu 번역을 기준으로 남긴다: 이 뒤에 Koharu에서 고친 글을 알아본다
+        foreach (var b in data.Blocks.Where(b => !string.IsNullOrWhiteSpace(b.Original))) data.Written[b.Id] = new WrittenText { Text = b.Original, Dir = DirOf(b) };
         Need.Reset(data);
     }
+
+    static string DirOf(BlockInfo b) => Str(b.Look?["direction"]) ?? "";
 
     /// <summary>
     /// 일괄 번역: Koharu 프로젝트에 블록이 없으면 글자 찾기·OCR, 세션에 원문이 없으면 쪽·원문 읽기,
@@ -163,7 +176,7 @@ public sealed class Pipeline
 
     /// <summary>
     /// 번역하기 전에 Koharu에서 원문 글자를 지워 둔다(사용자 지시 2026-12-23): 번역이 끝나고 [번역본]을 누르면 처음부터 글자가 지워진 그림이 보인다.
-    /// 번역 서버를 띄우기 전에 하므로 메모리를 나눠 쓰지 않는다. 지우기에 실패해도 번역은 이어 가고, 남은 블록은 번역본 보기나 [반영] 때 다시 지운다. 알릴 글, 없으면 null.
+    /// 번역 서버를 띄우기 전에 하므로 메모리를 나눠 쓰지 않는다. 지우기에 실패해도 번역은 이어 가고, 남은 블록은 번역본 보기나 [코하루에 반영] 때 다시 지운다. 알릴 글, 없으면 null.
     /// </summary>
     async Task<string?> CleanBeforeTranslate(CancellationToken ct)
     {
@@ -174,7 +187,7 @@ public sealed class Pipeline
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            var m = "글자 지우기를 못 했습니다(번역본 보기나 [반영] 때 다시 합니다): " + e.Message;
+            var m = "글자 지우기를 못 했습니다(번역본 보기나 [코하루에 반영] 때 다시 합니다): " + e.Message;
             Say("clean", m);
             return m;
         }
@@ -208,56 +221,146 @@ public sealed class Pipeline
         return (d.Stage == "translated", full ? todo.Count : Missing(todo).Count, full, d.Choices.Count);
     }
 
-    /// <summary>원문 다시 읽기 결과: 원문이 바뀐 블록, 새 블록, 없어진 블록, 그 블록들에서 지워질 고른 것.</summary>
-    public sealed record RefreshInfo(int Changed, int Added, int Removed, int Lost);
-    List<BlockInfo>? _fresh;
-
-    (HashSet<string> drop, int changed, int added) Diff(List<BlockInfo> fresh)
+    /// <summary>
+    /// 코하루에서 읽어오기 결과(아직 바꾸지 않음). Changed·Added·Removed: 원문이 바뀐·새·없어진 블록. Lost: 원문이 바뀌거나 없어져 지워질 고른 것.
+    /// Texts: 묻지 않고 가져올 번역문. Dirs: 쓰기 방향. Boxes: 상자나 번역 틀을 옮긴 블록. Asks: 어느 쪽을 쓸지 물을 번역문.
+    /// </summary>
+    public sealed record RefreshInfo(int Changed, int Added, int Removed, int Lost, int Texts, int Dirs, int Boxes, List<EditAsk> Asks)
     {
-        var old = Need.Data.Blocks.ToDictionary(b => b.Id);
-        var ids = fresh.Select(b => b.Id).ToHashSet();
-        var changed = fresh.Where(b => old.TryGetValue(b.Id, out var o) && o.Source != b.Source).Select(b => b.Id).ToHashSet();
-        int added = fresh.Count(b => !old.ContainsKey(b.Id));
-        var drop = changed.Concat(old.Keys.Where(id => !ids.Contains(id))).ToHashSet();
-        return (drop, changed.Count, added);
+        public bool Any => Changed + Added + Removed + Texts + Dirs + Boxes + Asks.Count > 0;
     }
 
-    /// <summary>원문을 다시 읽어 지금 세션과 비교만 한다(아직 바꾸지 않음). 그림은 그대로.</summary>
+    sealed class Fresh
+    {
+        public List<BlockInfo> Blocks = new();
+        /// <summary>사용자가 Koharu에서 바꾼 번역 틀(쪽 좌표 경로, 상자로 바꿨으면 빈 글).</summary>
+        public Dictionary<string, string> Frames = new();
+        public HashSet<string> Drop = new();
+        public Dictionary<string, string> Texts = new();
+        public Dictionary<string, string> Dirs = new();
+        public List<EditAsk> Asks = new();
+    }
+    Fresh? _fresh;
+
+    /// <summary>Koharu의 지금 상태를 다시 읽어 세션과 비교만 한다(아직 바꾸지 않음). 쪽 그림은 그대로.</summary>
     public async Task<RefreshInfo> ReadFresh(CancellationToken ct)
     {
         var d = Need.Data;
         var fresh = new List<BlockInfo>();
+        var frames = new Dictionary<string, string>();
         foreach (var page in d.Pages)
         {
+            ct.ThrowIfCancellationRequested();
             var (_, blocks) = await Koharu.ReadPage(K, page.Index, page.Id, ct);
             fresh.AddRange(blocks);
-            Say("read", $"원문 다시 읽기 {page.Index + 1}/{d.Pages.Count}");
+            // 식자 계산은 한 번 받은 번역 틀을 세션에 두고 쓰므로, Koharu에서 틀을 옮기거나 바꿨는지 따로 본다
+            foreach (var b in blocks.Where(b => b.Look?["frame"]?["box"] is JsonObject && d.Shapes.ContainsKey(b.Id))) frames[b.Id] = "";   // 경로 틀을 상자로 바꿈
+            foreach (var b in blocks.Where(b => b.Look?["frame"]?["path"] is JsonObject && d.Shapes.ContainsKey(b.Id)))
+            {
+                var p = await Koharu.FramePath(K, b.Id, ct);
+                if (p.Length == 0) continue;
+                if (OurSx(b.Look?["transform"]) is var (s, c) && s != 1) p = Typeset.MapPathX(p, s, c) ?? p;   // 장평을 먹인 틀은 쪽 좌표로
+                if (!SameShape(p, d.Shapes[b.Id])) frames[b.Id] = p;
+            }
+            Say("read", $"Koharu 다시 읽기 {page.Index + 1}/{d.Pages.Count}");
         }
-        return UseFresh(fresh);
+        return UseFresh(fresh, frames);
+    }
+
+    /// <summary>두 경로가 같은 모양인지. 장평을 먹였다 풀 때의 반올림(1px 안쪽)은 같은 것으로 본다.</summary>
+    static bool SameShape(string a, string b)
+    {
+        if (a == b) return true;
+        var p = Typeset.PathPolygon(a); var q = Typeset.PathPolygon(b);
+        return p != null && q != null && p.Count == q.Count && p.Zip(q).All(x => Math.Abs(x.First.Item1 - x.Second.Item1) <= 1 && Math.Abs(x.First.Item2 - x.Second.Item2) <= 1);
+    }
+
+    static bool SameBox(Box? a, Box? b) => a == null || b == null ? a == b
+        : Math.Abs(a.X - b.X) < 1 && Math.Abs(a.Y - b.Y) < 1 && Math.Abs(a.W - b.W) < 1 && Math.Abs(a.H - b.H) < 1;
+
+    /// <summary>사용자가 Koharu에서 고친 번역문(식자 줄바꿈을 걷어 낸 것). 고치지 않았거나, 매니저에서 고른 글과 같으면 null.</summary>
+    static string? EditedText(BlockInfo now, WrittenText w, string mine)
+    {
+        if (!now.Visible || !KoharuEdits.Edited(now.Original, w)) return null;
+        var got = KoharuEdits.Unwrap(now.Original, w.Text, w.Base);
+        return got == mine || (KoharuEdits.SameWords(got, mine) && !got.Contains('\n')) ? null : got;
+    }
+
+    /// <summary>사용자가 Koharu에서 바꾼 쓰기 방향. 바꾸지 않았거나 매니저에서도 그 방향으로 정했으면 null.</summary>
+    string? EditedDir(BlockInfo now, WrittenText w)
+    {
+        var dir = DirOf(now);
+        bool changed = now.Visible && w.Dir.Length > 0 && (dir is "horizontal" or "vertical") && dir != w.Dir;
+        return changed && Need.Data.Directions.GetValueOrDefault(now.Id) != dir ? dir : null;
     }
 
     /// <summary>다시 읽은 블록 목록을 받아 두고 비교 결과를 낸다(ApplyFresh 전).</summary>
-    public RefreshInfo UseFresh(List<BlockInfo> fresh)
+    public RefreshInfo UseFresh(List<BlockInfo> blocks, Dictionary<string, string>? frames = null)
     {
-        _fresh = fresh;
-        var (drop, changed, added) = Diff(fresh);
-        int removed = drop.Count - changed;
-        return new RefreshInfo(changed, added, removed, Need.Data.Choices.Keys.Count(drop.Contains));
+        var d = Need.Data;
+        var f = _fresh = new Fresh { Blocks = blocks, Frames = frames ?? new() };
+        var old = d.Blocks.ToDictionary(b => b.Id);
+        var ids = blocks.Select(b => b.Id).ToHashSet();
+        var changed = blocks.Where(b => old.TryGetValue(b.Id, out var o) && o.Source != b.Source).Select(b => b.Id).ToHashSet();
+        int added = blocks.Count(b => !old.ContainsKey(b.Id));
+        f.Drop = changed.Concat(old.Keys.Where(id => !ids.Contains(id))).ToHashSet();
+        int boxes = 0;
+        foreach (var b in blocks)
+        {
+            old.TryGetValue(b.Id, out var o);
+            if (o != null && (!SameBox(o.Box, b.Box) || f.Frames.ContainsKey(b.Id))) boxes++;
+            if (Need.PageSkipped(b.Page) || string.IsNullOrWhiteSpace(b.Original)) continue;   // 번역 안 하는 쪽은 Koharu 것을 그대로 둔다
+            string mine = Need.Selected(b.Id);
+            if (!d.Written.TryGetValue(b.Id, out var w))
+            {
+                // 써 넣은 기록이 없는 블록(이 기능이 없던 때의 작업, Koharu에서 새로 만든 블록): 아는 글이 아니면 묻는다
+                if (o != null && Need.Skipped(b)) continue;
+                var known = (d.Candidates.GetValueOrDefault(b.Id) ?? new()).Append(mine).Append(o?.Original ?? "");
+                if (known.Any(k => KoharuEdits.SameWords(k, b.Original))) continue;
+                var text = o == null ? b.Original : KoharuEdits.Unwrap(b.Original, null, mine);
+                bool custom = d.Choices.TryGetValue(b.Id, out var c) && c.Custom != null;
+                f.Asks.Add(new EditAsk(b.Id, b.Page, b.No, b.Source, text, mine, o == null ? "new" : "unknown", o != null && !custom));
+                continue;
+            }
+            if (EditedDir(b, w) is { } dir) f.Dirs[b.Id] = dir;
+            if (EditedText(b, w, mine) is not { } got) continue;
+            if (mine == w.Base || changed.Contains(b.Id)) f.Texts[b.Id] = got;   // 원문이 바뀐 블록의 매니저 글은 어차피 지워진다
+            else f.Asks.Add(new EditAsk(b.Id, b.Page, b.No, b.Source, got, mine, "both", true));
+        }
+        int lost = d.Choices.Keys.Count(f.Drop.Contains);
+        return new RefreshInfo(changed.Count, added, f.Drop.Count - changed.Count, lost, f.Texts.Count, f.Dirs.Count, boxes, f.Asks);
     }
 
-    /// <summary>다시 읽은 원문을 세션에 넣는다. 원문이 그대로인 블록의 후보·고른 것·직접 고친 글은 남기고,
-    /// 원문이 바뀌었거나 없어진 블록의 것만 지운다. 지운 블록 수.</summary>
-    public int ApplyFresh()
+    /// <summary>
+    /// 다시 읽은 것을 세션에 넣는다. 원문이 그대로인 블록의 후보·고른 것·직접 고친 글은 남기고, 원문이 바뀌었거나 없어진 블록의 것만 지운다.
+    /// useKoharu: 물어본 블록(Asks) 가운데 Koharu 글을 쓸 것. 나머지는 매니저 글을 두고, 다음 반영 때 Koharu에 써 넣는다. 지운 블록 수.
+    /// </summary>
+    public int ApplyFresh(IReadOnlyCollection<string>? useKoharu = null)
     {
-        var fresh = _fresh ?? throw new InvalidOperationException("다시 읽은 원문이 없음");
+        var f = _fresh ?? throw new InvalidOperationException("다시 읽은 것이 없음");
         _fresh = null;
         var d = Need.Data;
-        var (drop, _, _) = Diff(fresh);
-        d.Blocks = fresh;
-        foreach (var id in drop) { d.Candidates.Remove(id); d.Choices.Remove(id); if (d.Directions.ContainsKey(id)) Need.SetDirection(id, null); }
-        if (drop.Count > 0) Need.ClearUndo();   // 지운 블록을 되살리는 되돌리기를 막는다
+        d.Blocks = f.Blocks;
+        foreach (var id in f.Drop) { d.Candidates.Remove(id); d.Choices.Remove(id); if (d.Directions.ContainsKey(id)) Need.SetDirection(id, null); }
+        var texts = new Dictionary<string, string>(f.Texts);
+        foreach (var a in f.Asks.Where(a => useKoharu?.Contains(a.Id) == true)) texts[a.Id] = a.Koharu;
+        foreach (var (id, text) in texts)
+        {
+            int same = d.Candidates.TryGetValue(id, out var c) ? c.IndexOf(text) : -1;   // 후보와 같은 글이면 그 후보를 고른다
+            int pick = d.Choices.TryGetValue(id, out var ch) ? ch.Pick : 0;
+            Need.SetChoice(id, same >= 0 ? same : pick, same >= 0 ? null : text);
+        }
+        foreach (var (id, dir) in f.Dirs) Need.SetDirection(id, dir);
+        foreach (var (id, p) in f.Frames) { if (p.Length == 0) d.Shapes.Remove(id); else d.Shapes[id] = p; if (!d.KoharuFrames.Contains(id)) d.KoharuFrames.Add(id); }
+        var live = f.Blocks.Select(b => b.Id).ToHashSet();
+        foreach (var id in d.Written.Keys.Where(id => !live.Contains(id)).ToList()) d.Written.Remove(id);
+        d.KoharuFrames.RemoveAll(id => !live.Contains(id));
+        // 지금 Koharu 글을 새 기준으로 남긴다: 다음에는 이 뒤에 고친 것만 가져온다
+        foreach (var b in f.Blocks)
+            if (!string.IsNullOrWhiteSpace(b.Original)) d.Written[b.Id] = new WrittenText { Text = b.Original, Base = Need.Selected(b.Id), Dir = DirOf(b) };
+        if (f.Drop.Count + texts.Count > 0) Need.ClearUndo();   // 지운 블록이나 가져온 글을 덮는 되돌리기를 막는다
         Need.Save();
-        return drop.Count;
+        return f.Drop.Count;
     }
 
     public void DropFresh() => _fresh = null;
@@ -338,7 +441,7 @@ public sealed class Pipeline
     {
         var d = Need.Data;
         var file = Record?.File ?? "";
-        if (!System.IO.File.Exists(file)) throw new InvalidOperationException("Koharu 프로젝트 파일을 찾지 못했습니다. [Koharu 읽기]를 한 번 누른 뒤 다시 하세요.");
+        if (!System.IO.File.Exists(file)) throw new InvalidOperationException("Koharu 프로젝트 파일을 찾지 못했습니다. [코하루 프로젝트 열기]를 한 번 누른 뒤 다시 하세요.");
         if (threshold <= 0 || threshold >= 1) throw new InvalidOperationException("임곗값은 0과 1 사이로 넣으세요");
         var pages = (pageIndexes ?? Enumerable.Range(0, d.Pages.Count).ToList()).Where(i => i >= 0 && i < d.Pages.Count).Distinct().ToList();
         if (pages.Count == 0) throw new InvalidOperationException("다시 스캔할 쪽이 없습니다");
@@ -681,7 +784,7 @@ public sealed class Pipeline
             current.ToDictionary(x => x.Key, x => new { text = x.Value.Original, visible = x.Value.Visible }));
         var n = await WriteBlocks(d.Blocks, current, "번역 고르기 반영", (a, t) => Say("apply", $"써 넣기 {a}/{t}"), ct);
         int c = await CleanMissing(current, "apply", ct);
-        Say("apply", $"반영 끝: {n}블록" + (c > 0 ? $", 글자 지우기 {c}블록" : ""));
+        Say("apply", $"코하루에 반영 끝: {n}블록" + (c > 0 ? $", 글자 지우기 {c}블록" : ""));
         return (n, c);
     }
 
@@ -714,6 +817,7 @@ public sealed class Pipeline
     /// </summary>
     async Task<int> WriteBlocks(IReadOnlyList<BlockInfo> blocks, IReadOnlyDictionary<string, BlockInfo> current, string label, Action<int, int>? progress, CancellationToken ct)
     {
+        Kept.Clear();
         var want = new Dictionary<string, string>();
         var vis = new List<(string, bool)>();
         var cleaned = new HashSet<string>(Need.Data.Cleaned);
@@ -728,14 +832,23 @@ public sealed class Pipeline
                 continue;
             }
             bool hide = Need.Hidden(b);
-            if (!hide) want[b.Id] = Need.Selected(b.Id);
+            if (!hide)
+            {
+                // Koharu에서 고쳤는데 아직 [코하루에서 읽어오기]로 가져오지 않은 글은 덮지 않고 둔다(2026-12-24)
+                if (Need.Data.Written.TryGetValue(b.Id, out var wr) && (EditedText(cur, wr, Need.Selected(b.Id)) != null || EditedDir(cur, wr) != null))
+                { Kept.Add(b.Id); continue; }
+                want[b.Id] = Need.Selected(b.Id);
+            }
             if (cur.Visible == hide) vis.Add((b.Id, !hide));
         }
+        var chosen = new Dictionary<string, string>(want);   // 줄바꿈을 넣기 전의 고른 글
         // 번역이 없던 블록: Koharu는 글을 처음 쓸 때 원문의 틀·쓰기 방향(일본어는 세로)·모양으로 번역을 만든다.
         // 틀을 알아야 식자를 하므로 먼저 글을 써서 번역을 만들고 그 쪽들을 다시 읽는다.
         var bare = want.Keys.Where(id => current[id].Look?["frame"] is null || current[id].Look?["frame"] is JsonValue).ToList();
         if (bare.Count > 0)
         {
+            foreach (var id in bare) NoteWrite(id, want[id], want[id], current[id].Original);
+            Need.Save();
             await Koharu.Write(K, bare.Select(id => (id, want[id])).ToList(), label + " (번역 만들기)", progress, 200, ct);
             // 쪽 번호를 지켜 다시 읽는다(CurrentBlocks는 받은 쪽을 0부터 다시 번호 매겨, 일부 쪽만 읽으면 다른 쪽 블록이 된다)
             var re = await Koharu.PagesBlocks(K, bare.Select(id => current[id].Page).Distinct().Where(p => p >= 0 && p < Need.Data.Pages.Count)
@@ -758,7 +871,7 @@ public sealed class Pipeline
         // 블록이 여럿인 말풍선(Balloon 없음, BalloonLayer 있음)의 상자 틀 블록도 말풍선 외곽선을 블록 사이 가운데 선으로 나눠 틀로 쓴다.
         var mates = current.Values.Where(b => b.BalloonLayer != null && b.Box != null).GroupBy(b => b.BalloonLayer!).ToDictionary(g => g.Key, g => g.ToList());
         bool Multi(BlockInfo b) => b.Balloon == null && b.BalloonLayer != null && mates.TryGetValue(b.BalloonLayer, out var m) && m.Count > 1;
-        var toPath = want.Keys.Where(id => (current[id].Balloon != null || Multi(current[id])) && current[id].Box != null
+        var toPath = want.Keys.Where(id => !Need.Data.KoharuFrames.Contains(id) && (current[id].Balloon != null || Multi(current[id])) && current[id].Box != null
             && (current[id].Look?["frame"]?["box"] is JsonObject || (current[id].Balloon != null && current[id].Look?["frame"]?["path"] is JsonObject && Others(current[id]).Count > 0)
                 || (current[id].Balloon == null && current[id].Look?["frame"]?["path"] is JsonObject && Need.Data.Shapes.ContainsKey(id)))).ToList();   // 나눠 만든 틀은 다시 계산(바뀐 것만 보냄)
         var framed = new List<string>();
@@ -824,10 +937,26 @@ public sealed class Pipeline
                 looks.Add(new JsonObject { ["op"] = "update_layer", ["layer"] = id, ["patch"] = new JsonObject { ["translation"] = new JsonObject { ["direction"] = dir } } });
         }
         var texts = want.Where(x => current[x.Key].Original != x.Value).Select(x => (x.Key, x.Value)).ToList();
+        foreach (var (id, text) in texts) NoteWrite(id, text, chosen[id], current[id].Original);
+        foreach (var o in looks) if (Need.Data.Written.TryGetValue(Str(o["layer"]) ?? "", out var lw)) lw.Dir = "";   // 방향은 다 쓴 뒤에 적는다
+        Need.Save();
         if (texts.Count > 0) await Koharu.Write(K, texts, label, progress, 200, ct);
         if (looks.Count > 0) await Koharu.Ops(K, looks, label + " (식자)", 200, ct);
         if (vis.Count > 0) await Koharu.SetVisible(K, vis, label + " (블록 보이기·숨기기)", ct);
+        foreach (var (id, text) in want)
+            if (string.IsNullOrWhiteSpace(text)) Need.Data.Written.Remove(id);
+            else Need.Data.Written[id] = new WrittenText { Text = text, Base = chosen[id], Dir = _vertical.Contains(id) || (!_planned.Contains(id) && Need.Data.Directions.GetValueOrDefault(id) == "vertical") ? "vertical" : "horizontal" };
+        Need.Save();
         return texts.Select(x => x.Key).Union(vis.Select(x => x.Item1)).Union(looks.Select(o => o["layer"]!.GetValue<string>())).Union(framed).Count();
+    }
+
+    /// <summary>마지막 써 넣기에서 Koharu에서 고친 글이라 덮지 않고 둔 블록.</summary>
+    public List<string> Kept { get; } = new();
+
+    /// <summary>써 넣기 직전에 기록한다. 쓰는 도중에 멈춰도 새 글과 쓰기 전 글을 모두 알아, 매니저가 쓴 글을 Koharu에서 고친 것으로 잘못 보지 않는다.</summary>
+    void NoteWrite(string id, string text, string chosen, string before)
+    {
+        Need.Data.Written[id] = new WrittenText { Text = text, Base = chosen, Prev = before };
     }
 
     /// <summary>

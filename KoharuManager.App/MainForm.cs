@@ -233,14 +233,6 @@ public sealed class MainForm : Form
                 _store.Flush();
                 return keys.Count;
             }
-            case "connectCheck":
-                // [Koharu 읽기] 전에: Koharu에 열린 프로젝트와 지금 Koharu Manager에서 연 프로젝트
-                return await Long(async ct =>
-                {
-                    var (p, rec) = await _pipe.Peek(ct);
-                    var cur = _pipe.Session == null ? null : new JsonObject { ["key"] = _pipe.Session.Key, ["name"] = _pipe.Record?.Name ?? "" };
-                    return new JsonObject { ["open"] = new JsonObject { ["key"] = p.Key, ["name"] = rec.Name, ["file"] = rec.File }, ["current"] = cur };
-                }, same: false);
             case "connect":
                 return await Long(async ct =>
                 {
@@ -260,13 +252,20 @@ public sealed class MainForm : Form
             }
             case "startAll":
                 return await Long(async ct => { var warn = await _pipe.StartAll(a["all"]?.GetValue<bool>() ?? false, ct); return new JsonObject { ["warning"] = warn }; });
+            case "closeProject":
+                if (_job != null) throw new InvalidOperationException("다른 작업이 진행 중: 멈춘 뒤 닫으세요");
+                return _pipe.Close();
             case "refreshRead":
                 return await Long(async ct =>
                 {
                     var r = await _pipe.ReadFresh(ct);
-                    return new JsonObject { ["changed"] = r.Changed, ["added"] = r.Added, ["removed"] = r.Removed, ["lost"] = r.Lost };
+                    return new JsonObject
+                    {
+                        ["any"] = r.Any, ["changed"] = r.Changed, ["added"] = r.Added, ["removed"] = r.Removed, ["lost"] = r.Lost,
+                        ["texts"] = r.Texts, ["dirs"] = r.Dirs, ["boxes"] = r.Boxes, ["asks"] = JsonSerializer.SerializeToNode(r.Asks, J),
+                    };
                 });
-            case "refreshApply": return _pipe.ApplyFresh();
+            case "refreshApply": return _pipe.ApplyFresh(a["koharu"]?.AsArray().Select(x => x!.GetValue<string>()).ToHashSet());
             case "addBlock":
                 return await Long(async ct =>
                 {
@@ -304,6 +303,7 @@ public sealed class MainForm : Form
             {
                 var d = S.Data;
                 var o = JsonSerializer.SerializeToNode(d, J)!.AsObject();
+                foreach (var k in new[] { "written", "koharuFrames", "shapes", "koharuLook" }) o.Remove(k);   // 화면이 쓰지 않는 것
                 foreach (var pg in o["pages"]!.AsArray()) pg!["url"] = WorkUrl(pg["image"]!.GetValue<string>());
                 var byId = d.Blocks.ToDictionary(b => b.Id);
                 foreach (var bn in o["blocks"]!.AsArray())
@@ -426,7 +426,7 @@ public sealed class MainForm : Form
                 _pipe.SetTypeset(a["mode"]!.GetValue<string>());
                 return null;
             case "typesetSmall":
-                return new JsonObject { ["small"] = ToNode(S.Data.TypesetSmall), ["vertical"] = ToNode(S.Data.TypesetVertical) };
+                return new JsonObject { ["small"] = ToNode(S.Data.TypesetSmall), ["vertical"] = ToNode(S.Data.TypesetVertical), ["kept"] = _pipe.Kept.Count };
             case "carrotFonts":
             {
                 bool update = a["update"]?.GetValue<bool>() ?? false;

@@ -107,6 +107,11 @@ button.toggle.pressed { background:#d9d7d0; border-color:#8f8d86; box-shadow:ins
 .mrow { display:flex; gap:8px; align-items:center; padding:2px 8px; border-bottom:1px solid #eee; }
 .mrow.on { background:var(--accentBg); }
 .mrow button { font-size:12px; padding:1px 8px; }
+.asks { max-height:46vh; overflow:auto; border:1px solid var(--line); border-radius:6px; margin:6px 0; }
+.ask { padding:6px 10px; border-bottom:1px solid #eee; }
+.ask label { display:flex; gap:5px; align-items:baseline; margin-top:3px; cursor:pointer; }
+.ask label b { flex:none; }
+.ask label span { white-space:pre-wrap; }
 #carrotBox, #legalBox { margin:4px 0 12px; }
 #legalBox > div { user-select:text; }
 #legalText { max-height:260px; overflow:auto; white-space:pre-wrap; font-size:12px; border:1px solid var(--line); padding:8px; margin:8px 0 0; user-select:text; }

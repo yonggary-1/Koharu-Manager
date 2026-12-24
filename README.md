@@ -75,12 +75,16 @@ Fonts are not included. The default font set uses THE명품명조2B (`CREMA_MYUN
 
 1. Start Koharu and open a project.
 2. Start `Koharu-Manager.exe` and choose up to three translation models in the settings (⚙).
-3. Click **Koharu 읽기** (read from Koharu).
+3. Click **코하루 프로젝트 열기** (open the Koharu project).
 4. Click **일괄 번역** (translate all). Blocks are detected and read first if needed.
 5. Choose a translation for each block, or type your own.
-6. Click **반영** (apply) to write everything back into the Koharu project, or **JPG 내보내기** (export JPG) to apply and export.
+6. Click **코하루에 반영** (apply to Koharu) to write everything back into the Koharu project, or **JPG 내보내기** (export JPG) to apply and export.
 
-Do not press Koharu's own Run button afterwards. It creates the blocks again, and they will no longer match the ones in Koharu Manager.
+If you change the original text, translation, writing direction or frames in Koharu, or add or remove blocks there, click **코하루에서 읽어오기** (read from Koharu). Only the changes are brought in, and only blocks without a translation are translated. If a translation was changed differently on both sides, you are asked which one to use. Until then, viewing or applying a page does not overwrite text or writing direction you changed in Koharu. Fonts and letter sizes are not brought in, because Koharu Manager decides them.
+
+To switch projects, click **프로젝트 닫기** (close project), open the other project in Koharu and click **코하루 프로젝트 열기**. Your work is saved and continues when you open the project again.
+
+Do not press Koharu's own Run button after translating. It creates the blocks again, and they will no longer match the ones in Koharu Manager.
 
 Settings and all work are stored in one file, `Koharu-Manager.data`, next to the program. If you used the program under its earlier name, KoharuPick, `KoharuPick.data` is copied on the first start and the original is left as it is.
 

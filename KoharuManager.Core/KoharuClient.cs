@@ -35,7 +35,7 @@ public sealed class KoharuClient : IDisposable
 
     public async Task Init(CancellationToken ct = default)
     {
-        // 예전 연결 번호를 붙여 보내면 다시 켠 Koharu는 모르는 번호라 404로 답한다(프로젝트를 바꾸거나 Koharu를 다시 켠 뒤 [Koharu 읽기])
+        // 예전 연결 번호를 붙여 보내면 다시 켠 Koharu는 모르는 번호라 404로 답한다(프로젝트를 바꾸거나 Koharu를 다시 켠 뒤 [코하루 프로젝트 열기])
         _session = null;
         var init = new JsonObject
         {
@@ -44,7 +44,7 @@ public sealed class KoharuClient : IDisposable
             {
                 ["protocolVersion"] = "2025-06-18",
                 ["capabilities"] = new JsonObject(),
-                ["clientInfo"] = new JsonObject { ["name"] = "koharu-manager", ["version"] = "0.2" },
+                ["clientInfo"] = new JsonObject { ["name"] = "koharu-manager", ["version"] = "0.3" },
             },
         };
         var (body, res) = await Post(init.ToJsonString(), TimeSpan.FromSeconds(15), ct);

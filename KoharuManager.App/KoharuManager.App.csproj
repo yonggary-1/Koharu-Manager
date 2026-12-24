@@ -16,7 +16,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Koharu-Manager</AssemblyName>
     <Product>Koharu Manager</Product>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Company>yonggary-1</Company>
     <Copyright>Copyright (C) 2026 yonggary-1, GPL-3.0-only</Copyright>
     <RootNamespace>KoharuManager.App</RootNamespace>

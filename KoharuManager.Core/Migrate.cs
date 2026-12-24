@@ -48,7 +48,7 @@ public static class Migrate
     /// <summary>
     /// 켤 때: 데이터 파일의 프로젝트 중 .khr 파일이 없어진 것. 같은 폴더나 Koharu projects 폴더에서 이름만 바뀐 것은 파일 안 id로 다시 찾아 기록을 고친다.
     /// 파일 위치를 한 번도 알아낸 적 없는 작업(예전 작업 폴더에서 옮겨 온 것)은 지워졌다고 할 수 없으므로 넣지 않는다:
-    /// Koharu에서 그 프로젝트를 열고 [Koharu 읽기]를 누르면 위치가 기록된다.
+    /// Koharu에서 그 프로젝트를 열고 [코하루 프로젝트 열기]를 누르면 위치가 기록된다.
     /// </summary>
     public static List<ProjectRecord> MissingProjects(DataStore store, string projectsDir)
     {
