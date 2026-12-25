@@ -67,7 +67,7 @@ public sealed class Engine
     /// <summary>작품 메모와 작품 용어집(세션에 적힌 것). Translate 전에 넣는다.</summary>
     public string Memo { get; set; } = "";
     public List<GlossEntry> WorkGlossary { get; set; } = new();
-    /// <summary>같은 프로젝트의 앞 파일에서 정한 이름 표기. 용어집에 없는 것만 쓰고, 빠져도 다시 묻지 않는다.</summary>
+    /// <summary>같은 번들의 앞 파일에서 정한 이름 표기. 용어집에 없는 것만 쓰고, 빠져도 다시 묻지 않는다.</summary>
     public List<GlossEntry> SeedNames { get; set; } = new();
 
     /// <summary>사용자 용어집 가운데 원문에 들었는데 번역어가 빠진 것.</summary>
@@ -294,16 +294,25 @@ public sealed class Engine
         return names;
     }
 
-    async Task<string> Chat(string sys, string user, int maxTokens, JsonObject? schema, CancellationToken ct)
+    async Task<string> Chat(string sys, string user, int maxTokens, JsonObject? schema, CancellationToken ct) =>
+        (await Send(sys, user, maxTokens, schema, ct)).Text;
+
+    /// <summary>지시문 하나만 묻는다(용어집 만들기). 답이 maxTokens에서 끊겼으면 null: 같은 말을 되풀이한 답이다.</summary>
+    public async Task<string?> AskOnce(string prompt, int maxTokens, CancellationToken ct)
     {
+        var (text, cut) = await Send(null, prompt, maxTokens, null, ct);
+        return cut ? null : text;
+    }
+
+    async Task<(string Text, bool Cut)> Send(string? sys, string user, int maxTokens, JsonObject? schema, CancellationToken ct)
+    {
+        var messages = new JsonArray();
+        if (sys != null) messages.Add(new JsonObject { ["role"] = "system", ["content"] = sys });
+        messages.Add(new JsonObject { ["role"] = "user", ["content"] = user });
         var body = new JsonObject
         {
             ["model"] = "pick",
-            ["messages"] = new JsonArray
-            {
-                new JsonObject { ["role"] = "system", ["content"] = sys },
-                new JsonObject { ["role"] = "user", ["content"] = user },
-            },
+            ["messages"] = messages,
             ["temperature"] = _s.Temperature,
             ["max_tokens"] = maxTokens,
         };
@@ -324,7 +333,7 @@ public sealed class Engine
         Interlocked.Add(ref PromptTokens, j["usage"]?["prompt_tokens"]?.GetValue<int>() ?? 0);
         Interlocked.Add(ref OutputTokens, j["usage"]?["completion_tokens"]?.GetValue<int>() ?? 0);
         lock (_logLock) _log?.WriteLine(new JsonObject { ["ms"] = sw.ElapsedMilliseconds, ["user"] = user, ["answer"] = content }.ToJsonString());
-        return content;
+        return (content, j["choices"]?[0]?["finish_reason"]?.GetValue<string>() == "length");
     }
 
     static string StripFence(string s)

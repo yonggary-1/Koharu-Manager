@@ -1,16 +1,14 @@
-## Koharu Manager 0.5
+## Koharu Manager 0.6
 
-- **Projects and batch runs.** Create a project and add folders, archives (ZIP, CBZ, RAR, CBR), PDFs or images. **배치 실행** (run batch) goes through them one by one: it creates a Koharu project named after the folder or file, detects and reads the text, removes it, translates, writes the result into Koharu and moves on. Koharu is closed at the end.
-  - The project's glossary and notes apply to every file in it, so one long work no longer has to be a single huge file. Names decided while translating one file are used in the next ones too.
-  - A file that fails is skipped with the reason shown. If you stop, the next run continues with the files that are left.
-  - Koharu is closed and started again between files. Do not use it while a batch is running.
-- **Translate one file.** Pick a file on the first screen; Koharu Manager creates the Koharu project, translates it and opens the selection screen.
-- **What used to be called a project is now a work (작업).** A project (프로젝트) is a group of files.
-- **모두 세로로 / 모두 가로로 (all vertical / all horizontal)** switch the writing direction of the whole page. Click again to go back to automatic.
-- **Progress, results and notices share one small window** at the bottom right. It does not cover the page or take over the keyboard.
-- The version number is shown in the title bar.
+- **Make a glossary with one button.** **용어집 만들기** (make glossary) in the bundle window reads the source text of every file, picks out names, places, techniques and other proper nouns, decides their translations, checks them and adds them to the bundle's glossary. Terms you already entered are never changed. Terms whose spelling is in doubt are listed in the bundle window; check the ones you want to change.
+  - You can also make the glossary in [LinguaGacha](https://github.com/neavo/LinguaGacha): **원문 내보내기** (export source text) writes a text file, and **용어집 불러오기** (import glossary) adds the glossary LinguaGacha exported.
+- **Drag and drop.** Drop folders and files onto the bundle window to add them, or drop one file onto the **파일 하나 번역** (translate one file) box on the first screen. In 0.5, dropped files were downloaded instead; this is fixed.
+- **Names have changed.** A group of files, called a project (프로젝트) in 0.5, is now a **bundle (번들)**. What 0.5 called a work (작업) is a **project (프로젝트)** again.
+- Bundles are saved one by one in a `bundle` folder next to `Koharu-Manager.data`. Those made in 0.5 are moved there on the first start. A bundle is created when you add its first file, and can be deleted from the list on the first screen.
+- **Inner windows shrink to fit the program window**, so you no longer have to scroll to reach their buttons. The settings are split into five tabs, and the program window has a minimum size.
+- File and folder dialogs remember separate folders for opening and exporting.
 
-To update, close Koharu Manager and extract the ZIP file over the old files. Your work and settings in `Koharu-Manager.data` are kept.
+To update, close Koharu Manager and extract the ZIP file over the old files. Your projects and settings in `Koharu-Manager.data` are kept.
 
 **New installations:** before the first start, enter the path of `llama-server.exe` in `Koharu-Manager\settings.json`. Fonts, translation models and the FontDNA model are not included. See the README for details.
 

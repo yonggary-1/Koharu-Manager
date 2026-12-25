@@ -33,7 +33,7 @@ public static class Migrate
                 var rec = new ProjectRecord
                 {
                     Key = key, File = file ?? "", Pages = l.Data.Pages.Count,
-                    Name = file != null ? Path.GetFileNameWithoutExtension(file) : "작업 " + (key.Length > 8 ? key[..8] : key),
+                    Name = file != null ? Path.GetFileNameWithoutExtension(file) : "프로젝트 " + (key.Length > 8 ? key[..8] : key),
                     Saved = Directory.GetLastWriteTime(dir).ToString("s"),
                 };
                 store.PutProject(rec);

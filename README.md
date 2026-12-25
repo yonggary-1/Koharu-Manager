@@ -15,7 +15,7 @@ The user interface is in Korean, and the translation prompts are written for Jap
 - **Lettering calculated outside Koharu.** Words are split before the text is made smaller, dialogue on a page is kept at a similar size, wide balloons are filled, and blocks drawn tall in the original switch to vertical text when that means fewer line breaks or larger letters. Exclamations and cries in tall blocks are always vertical. You can also switch each block, or a whole page at once, by hand.
 - **Font matching.** Chooses an installed Korean font that resembles the original lettering, using the optional FontDNA model or the font chooser of an installed CarrotMangaTranslator.
 - **Glyph width and letter spacing** measured from the original text.
-- **Projects and batch runs**: add folders, archives and PDFs to a project. For each one, Koharu Manager creates a Koharu project, translates it, saves it and moves on to the next. The project's glossary applies to every file in it.
+- **Bundles and batch runs**: add folders, archives and PDFs to a bundle. For each one, Koharu Manager creates a Koharu project, translates it, saves it and moves on to the next. The bundle's glossary applies to every file in it, and can be made from the source text with one button.
 - **Translate one file**: pick an archive, PDF or image. Koharu Manager creates the Koharu project, translates it and opens the selection screen.
 - **Glossary and notes for each work**, automatic name consistency, sound effect skipping, and find and replace.
 - **Fix missed text.** Rescan a page with a different detection threshold, or draw a box around text that Koharu missed.
@@ -86,20 +86,27 @@ If you change the original text, translation, writing direction or frames in Koh
 
 ### Translating several files in a row
 
-1. On the first screen, click **새 프로젝트** (new project) and add your comics with **폴더 추가** (add folder) or **파일 추가** (add files). Each folder of images, archive or PDF becomes one work.
-2. Enter the glossary and notes to use for all of them.
-3. Click **배치 실행** (run batch). For each file, a Koharu project is created, translated and written. Koharu is closed and started again along the way, and closed at the end, so do not use it meanwhile. A file is skipped if a Koharu project with the same name already exists.
-4. Click **열기** (open) next to a finished file to choose its translations.
+1. On the first screen, click **새 번들** (new bundle) then drag your comics onto the window, or add them with **폴더 추가** (add folder) or **파일 추가** (add files). Each folder of images, archive or PDF becomes one Koharu project. The bundle is created when you add the first file.
+2. Click **용어집 만들기** (make glossary). It picks out names, places, techniques and other proper nouns from the source text of every file, decides their translations, checks them and adds them to the bundle's glossary.
+   - Files that have not been read yet go through text detection and OCR in Koharu first, and Koharu is closed once they are read. The first translation model chosen in the settings makes the glossary.
+   - Only terms that appear on at least two lines are added. Terms you already entered are never changed. Terms whose spelling is in doubt are listed in the bundle window; check the ones you want to change.
+   - You can also type or edit the glossary and notes yourself.
+3. You can also make the glossary in [LinguaGacha](https://github.com/neavo/LinguaGacha), which is installed separately.
+   - **원문 내보내기** (export source text) saves the source text of every file in the bundle as one text file.
+   - In LinguaGacha, make a glossary from that file and export it.
+   - **용어집 불러오기** (import glossary) adds the exported `.json` to the bundle's glossary. If a term you already entered has a different translation, you are asked whether to replace it.
+4. Click **배치 실행** (run batch). For each file, a Koharu project is created, translated and written. Koharu is closed and started again along the way, and closed at the end, so do not use it meanwhile. A file is skipped if a Koharu project with the same name already exists.
+5. Click **열기** (open) next to a finished file to choose its translations.
 
-To translate a single file, click **파일 선택** (choose file) under **파일 하나 번역** (translate one file) on the first screen.
+To translate a single file, click the box under **파일 하나 번역** (translate one file) on the first screen to choose a file, or drag a file onto it, then click **번역** (translate).
 
-### Switching works and saving
+### Switching projects and saving
 
-To switch to another work, click **작업 닫기** (close work), open the other project in Koharu and click **코하루 연결**. Your work is saved and continues when you open the project again.
+To switch projects, click **프로젝트 닫기** (close project), open the other project in Koharu and click **코하루 연결**. Your work is saved and continues when you open the project again.
 
 Do not press Koharu's own Run button after translating. It creates the blocks again, and they will no longer match the ones in Koharu Manager.
 
-Settings and all work are stored in one file, `Koharu-Manager.data`, next to the program. If you used the program under its earlier name, KoharuPick, `KoharuPick.data` is copied on the first start and the original is left as it is.
+Settings and all work are stored in one file, `Koharu-Manager.data`, next to the program. Each bundle is stored as a file in the `bundle` folder beside it. If you used the program under its earlier name, KoharuPick, `KoharuPick.data` is copied on the first start and the original is left as it is.
 
 ## Building from source
 
