@@ -16,6 +16,8 @@ public sealed class ProjectRecord
     /// <summary>화면에 보일 이름(.khr 파일 이름에서 확장자를 뺀 것).</summary>
     public string Name { get; set; } = "";
     public int Pages { get; set; }
+    /// <summary>쪽을 불러온 원본 폴더나 파일. 매니저가 불러온 것만 안다.</summary>
+    public string Source { get; set; } = "";
     /// <summary>마지막으로 데이터 파일에 저장한 때.</summary>
     public string Saved { get; set; } = "";
 }

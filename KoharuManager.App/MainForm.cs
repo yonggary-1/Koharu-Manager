@@ -29,6 +29,8 @@ public sealed class MainForm : Form
     {
         _koharuDir = koharuDir;
         Text = "Koharu Manager " + typeof(MainForm).Assembly.GetName().Version?.ToString(2);
+        using (var ico = typeof(MainForm).Assembly.GetManifestResourceStream("app.ico"))
+            if (ico != null) Icon = new Icon(ico);
         Width = 1600; Height = 1000;
         // 이보다 작으면 안쪽 창의 버튼과 글 칸이 다 들어가지 않는다(사용자 지시 2026-12-25). 윈도 화면 배율만큼 키운다
         MinimumSize = SizeFromClientSize(LogicalToDeviceUnits(new Size(900, 640)));
@@ -80,11 +82,18 @@ public sealed class MainForm : Form
 
     string ProjectsDir => Path.Combine(_koharuDir, "projects");
 
+    /// <summary>JPG를 나눠 넣을 하위 폴더에 이미 파일이 있을 때 그대로 내보낼지 묻는다(작업 스레드에서 부름).</summary>
+    bool AskOverwrite(IReadOnlyList<string> folders) => Invoke(() => MessageBox.Show(this,
+        "고른 폴더 안의 다음 하위 폴더에 이미 파일이 있습니다. 이름이 같은 파일은 새로 내보낸 것으로 바뀝니다.\n\n"
+        + string.Join("\n", folders.Take(8)) + (folders.Count > 8 ? $"\n… 모두 {folders.Count}개" : "") + "\n\n계속할까요?",
+        "JPG 내보내기", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes);
+
     // 파일·폴더 고르기 창이 마지막 폴더를 용도마다 따로 기억하게 하는 번호(윈도가 이 번호로 저장한다).
     // 없으면 윈도가 프로그램 하나로 묶어 기억해, 내보낸 뒤 불러오기를 누르면 내보낸 폴더가 나온다(사용자 지적 2026-12-24). 번호를 바꾸면 기억이 지워진다.
     static readonly Guid LoadDialog = new("6b1f0d52-3c0e-4a57-9d2b-5f0f3a7c1e01");
     static readonly Guid ExportDialog = new("6b1f0d52-3c0e-4a57-9d2b-5f0f3a7c1e02");
     static readonly Guid CarrotDialog = new("6b1f0d52-3c0e-4a57-9d2b-5f0f3a7c1e03");
+    static readonly Guid SaveDialog = new("6b1f0d52-3c0e-4a57-9d2b-5f0f3a7c1e05");
     static readonly Guid GlossaryDialog = new("6b1f0d52-3c0e-4a57-9d2b-5f0f3a7c1e04");   // LinguaGacha와 주고받는 원문·용어집
 
     /// <summary>
@@ -331,7 +340,7 @@ public sealed class MainForm : Form
             case "init":
             {
                 // 켤 때: 데이터 파일의 프로젝트 중 Koharu 프로젝트 파일이 없어진 것을 알려 지울지 묻게 한다
-                var missing = await Task.Run(() => Migrate.MissingProjects(_store, ProjectsDir));
+                var missing = await Task.Run(() => Migrate.MissingProjects(_store, ProjectsDir, _settings.SaveDir));
                 var last = Migrate.LastOpened(_store)?.Key;   // 마지막으로 연 프로젝트가 지워졌으면 화면이 따로 알린다(사용자 지시 2026-12-24)
                 return new JsonObject
                 {
@@ -342,6 +351,7 @@ public sealed class MainForm : Form
                     ["addBlockKeys"] = ToNode(_settings.AddBlockKeys),
                     ["models"] = ToNode(_settings.Models.Select(m => m.Name)),
                     ["dataFile"] = _store.Path,
+                    ["saveDir"] = _settings.SaveDir, ["projectsDir"] = ProjectsDir,
                     ["version"] = typeof(MainForm).Assembly.GetName().Version?.ToString(2) ?? "",
                     ["missing"] = ToNode(missing.Select(m => new { m.Key, m.Name, m.File, m.Saved, Last = m.Key == last })),
                     ["migrated"] = _migrated == null ? null : ToNode(new { _migrated.Settings, _migrated.Projects, _migrated.Found, _migrated.Missing }),
@@ -551,15 +561,16 @@ public sealed class MainForm : Form
                 return null;
             case "data":
             {
+                S.FillMarks();   // 새로 넣거나 원문이 바뀐 기호 블록
                 var d = S.Data;
                 var o = JsonSerializer.SerializeToNode(d, J)!.AsObject();
-                foreach (var k in new[] { "written", "koharuFrames", "shapes", "koharuLook" }) o.Remove(k);   // 화면이 쓰지 않는 것
+                foreach (var k in new[] { "written", "koharuFrames", "shapes", "koharuLook", "verticalBoxes" }) o.Remove(k);   // 화면이 쓰지 않는 것
                 foreach (var pg in o["pages"]!.AsArray()) pg!["url"] = WorkUrl(pg["image"]!.GetValue<string>());
                 var byId = d.Blocks.ToDictionary(b => b.Id);
                 foreach (var bn in o["blocks"]!.AsArray())
                 {
                     var b = byId[bn!["id"]!.GetValue<string>()];
-                    bn["skipped"] = S.Skipped(b); bn["inBalloon"] = b.InBalloon; bn["isSfx"] = b.IsSfx;
+                    bn["skipped"] = S.Skipped(b); bn["inBalloon"] = b.InBalloon; bn["isSfx"] = b.IsSfx; bn["isMarks"] = b.IsMarks;
                 }
                 o["undo"] = S.UndoCount;
                 o["typesetFonts"] = new JsonArray(_settings.Typeset.Fonts.Select(f => (JsonNode)new JsonObject { ["id"] = f.Id, ["label"] = f.Label }).ToArray());
@@ -610,6 +621,10 @@ public sealed class MainForm : Form
                 S.SetSkip(a["block"]!.GetValue<string>(), v == null || v.GetValueKind() == JsonValueKind.Null ? null : v.GetValue<bool>());
                 return null;
             }
+            case "marks":
+                // [문장기호 번역]: 문장 기호만 있는 블록을 번역에 넣거나 다시 뺀다
+                S.SetMarks(a["on"]!.GetValue<bool>());
+                return null;
             case "direction":
                 // 번역 쓰기 방향을 손으로 정함(없으면 자동)
                 S.SetDirection(a["block"]!.GetValue<string>(), a["dir"]?.GetValue<string>());
@@ -627,10 +642,16 @@ public sealed class MainForm : Form
             case "export":
                 return await Long(async ct =>
                 {
-                    var (path, files, changed) = await _pipe.ExportProject(a["dest"]!.GetValue<string>(), a["mode"]?.GetValue<string>() ?? "none",
-                        a["quality"]?.GetValue<int>() ?? 92, ProjectsDir, ct);
-                    return new JsonObject { ["path"] = path, ["files"] = files, ["changed"] = changed };
+                    var r = await _pipe.ExportProject(a["dest"]!.GetValue<string>(), a["mode"]?.GetValue<string>() ?? "none",
+                        a["quality"]?.GetValue<int>() ?? 92, ProjectsDir, ct, a["source"]?.GetValue<string>(), AskOverwrite);
+                    return new JsonObject { ["path"] = r.Path, ["files"] = r.Files, ["changed"] = r.Changed, ["folders"] = r.Folders, ["note"] = r.Note };
                 });
+            case "exportAsk": return _pipe.AskSource();   // 원본 압축 파일을 물어야 하는지(하위 폴더 복원)
+            case "pickSource":
+            {
+                using var dlg = new OpenFileDialog { Title = "이 프로젝트를 만든 원본 압축 파일", ClientGuid = LoadDialog, Filter = SourceFolders.DialogFilter };
+                return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileName : null;
+            }
             case "legalText":
             {
                 // 설정의 라이선스 칸: 함께 넣은 라이선스 전문과 다른 저작물 고지를 보여 준다
@@ -709,6 +730,21 @@ public sealed class MainForm : Form
                     throw new InvalidOperationException("당근 폴더가 아닙니다(resources\\app.asar가 없음): " + dlg.SelectedPath);
                 _settings.CarrotDir = dlg.SelectedPath; _settings.Save();
                 return dlg.SelectedPath;
+            }
+            // 새 프로젝트를 둘 폴더(사용자 지시 2026-12-26). 고르기만 하고, 설정 창의 [저장]을 누르면 saveDir로 정한다. 빈 글이면 코하루의 projects 폴더
+            case "pickSaveDir":
+            {
+                using var dlg = new FolderBrowserDialog { Description = "새 프로젝트를 저장할 폴더", ClientGuid = SaveDialog, UseDescriptionForTitle = true };
+                if (dlg.ShowDialog(this) != DialogResult.OK) return null;
+                return Batch.CheckSaveDir(dlg.SelectedPath);
+            }
+            case "saveDir":
+            {
+                if (_job != null) throw new InvalidOperationException("다른 작업이 진행 중: 저장 폴더는 끝난 뒤 바꾸세요");
+                var dir = a["dir"]!.GetValue<string>();
+                if (dir.Length > 0) dir = Batch.CheckSaveDir(dir);
+                _settings.SaveDir = dir; _settings.Save();
+                return dir;
             }
             case "spacing":
             {

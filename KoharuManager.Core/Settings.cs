@@ -53,6 +53,8 @@ public sealed class Settings
     public TypesetSettings Typeset { get; set; } = new();
     /// <summary>당근(CarrotMangaTranslator) 설치 폴더. 비면 내려받기 폴더에서 찾는다. 당근의 글꼴 판단기와 글꼴 파일을 읽기만 한다.</summary>
     public string CarrotDir { get; set; } = "";
+    /// <summary>새로 만드는 코하루 프로젝트(.khr)를 둘 폴더. 번들은 그 안에 번들 이름 폴더를 만들어 둔다(사용자 지시 2026-12-26). 비면 코하루의 projects 폴더.</summary>
+    public string SaveDir { get; set; } = "";
 
     [JsonIgnore] public string Path { get; private set; } = "";
 

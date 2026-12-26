@@ -15,14 +15,17 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Koharu-Manager</AssemblyName>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <Product>Koharu Manager</Product>
-    <Version>0.6.0</Version>
+    <Version>0.8.0</Version>
     <Company>yonggary-1</Company>
     <Copyright>Copyright (C) 2026 yonggary-1, GPL-3.0-only</Copyright>
     <RootNamespace>KoharuManager.App</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- 창 아이콘(실행 파일 아이콘은 ApplicationIcon) -->
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
     <!-- 화면 파일은 실행 파일 옆 ui\로 -->
     <Content Include="ui\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- 설정: 원본이 더 새것일 때만 복사 -->

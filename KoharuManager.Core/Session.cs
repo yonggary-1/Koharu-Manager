@@ -21,6 +21,8 @@ public sealed class PageInfo
     public double Height { get; set; }
     /// <summary>원본 스캔 그림 파일 이름(작업 폴더 안 pages\).</summary>
     public string Image { get; set; } = "";
+    /// <summary>코하루에서 막 읽었을 때만 있다: 어느 그림의 어느 자리인지(SourceFolders).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public PageCut? Cut { get; set; }
 }
 
 public sealed class BlockInfo
@@ -74,6 +76,43 @@ public sealed class BlockInfo
         return false;
     }
 
+    /// <summary>문장 기호만 있는지: 글자·숫자가 하나도 없는 원문(…, ！？, ーー). 빈 원문은 아니다.</summary>
+    public bool IsMarks
+    {
+        get
+        {
+            bool any = false;
+            foreach (var r in Source.EnumerateRunes())
+            {
+                if (System.Text.Rune.IsWhiteSpace(r)) continue;
+                if (r.Value is not ('ー' or 'ｰ') && (System.Text.Rune.IsLetter(r) || System.Text.Rune.IsNumber(r))) return false;
+                any = true;
+            }
+            return any;
+        }
+    }
+
+    /// <summary>한국에서 쓰지 않는 문장 기호 → 한국에서 쓰는 기호. 전각 기호(！？（）)는 표 없이 반각으로 바꾼다.</summary>
+    static readonly Dictionary<char, string> MarkTable = new()
+    {
+        ['。'] = ".", ['｡'] = ".", ['、'] = ",", ['､'] = ",", ['・'] = "·", ['･'] = "·", ['…'] = "...", ['⋯'] = "...", ['‥'] = "..",
+        ['〜'] = "~", ['ー'] = "―", ['ｰ'] = "―", ['—'] = "―", ['─'] = "―", ['「'] = "“", ['」'] = "”", ['｢'] = "“", ['｣'] = "”", ['『'] = "‘", ['』'] = "’", ['〝'] = "“", ['〞'] = "”", ['〟'] = "”",
+        ['‼'] = "!!", ['⁇'] = "??", ['⁈'] = "?!", ['⁉'] = "!?", ['❗'] = "!", ['❕'] = "!", ['❓'] = "?", ['❔'] = "?", ['\u3000'] = " ",
+    };
+
+    /// <summary>문장 기호만 있는 원문의 번역: 한국에서 쓰지 않는 기호만 한국에서 쓰는 기호로 바꾸고 나머지는 그대로 둔다(모델에 묻지 않음).</summary>
+    public static string KoreanMarks(string source)
+    {
+        var s = new System.Text.StringBuilder();
+        foreach (var c in source.Replace("\r", "").Replace("\n", "").Trim())
+        {
+            if (MarkTable.TryGetValue(c, out var to)) s.Append(to);
+            else if (c is >= '！' and <= '～') s.Append((char)(c - 0xFEE0));
+            else if (c != '\uFE0F') s.Append(c);   // 그림 글자 표시 부호는 뺀다
+        }
+        return s.ToString();
+    }
+
     static readonly Regex Marks = new(@"[\s\p{P}\p{S}ー〜～ｰ]+");
     static readonly Regex Repeat = new(@"(.)\1+");
 
@@ -120,7 +159,9 @@ public sealed class SessionData
     public string Stage { get; set; } = "";
     /// <summary>효과음(말풍선 밖의 짧은 소리말·글자 조각, Koharu가 효과음으로 분류한 것)은 번역하지 않고 원래 그림을 남긴다.</summary>
     public bool SkipSfx { get; set; } = true;
-    /// <summary>블록마다 손으로 정한 것: true면 뺀다, false면 넣는다. 없으면 SkipSfx를 따른다.</summary>
+    /// <summary>문장 기호만 있는 블록도 번역할지. 기본은 빼고, 윗줄 [문장기호 번역]을 누른 동안만 넣는다(사용자 지시 2026-12-25).</summary>
+    public bool TranslateMarks { get; set; }
+    /// <summary>블록마다 손으로 정한 것: true면 뺀다, false면 넣는다. 없으면 TranslateMarks·SkipSfx를 따른다.</summary>
     public Dictionary<string, bool> SkipOverride { get; set; } = new();
     /// <summary>작품 메모: 번역 지시로 모든 요청에 넣는다(예: 화자 ボク는 남자아이).</summary>
     public string Memo { get; set; } = "";
@@ -158,6 +199,8 @@ public sealed class SessionData
     public Dictionary<string, WrittenText> Written { get; set; } = new();
     /// <summary>번역 틀을 사용자가 Koharu에서 바꾼 블록. 말풍선 외곽선으로 다시 만들지 않고 그 틀을 그대로 쓴다.</summary>
     public List<string> KoharuFrames { get; set; } = new();
+    /// <summary>블록 ID → 세로 글을 놓으려고 매니저가 Koharu에 보낸 상자(마지막 둘: 쓰다가 멈춰도 알아보게). 이 상자가 아니면 사용자가 옮긴 것이다.</summary>
+    public Dictionary<string, List<Box>> VerticalBoxes { get; set; } = new();
 }
 
 /// <summary>일괄 바꾸기 되돌리기용: 바꾸기 전 블록의 후보와 직접 고친 글.</summary>
@@ -242,11 +285,20 @@ public sealed class Session
     /// <summary>새로 읽은 내용으로 바꾼다. 작품 메모·용어집·효과음 빼기 설정·번역 안 하는 쪽은 이어 쓴다.</summary>
     public void Reset(SessionData data)
     {
-        data.Memo = Data.Memo; data.Glossary = Data.Glossary; data.SkipSfx = Data.SkipSfx;
+        data.Memo = Data.Memo; data.Glossary = Data.Glossary; data.SkipSfx = Data.SkipSfx; data.TranslateMarks = Data.TranslateMarks;
+        KeepVertical(data);
         data.Typeset = Data.Typeset; data.TypesetFont = Data.TypesetFont; data.KoharuLook = Data.KoharuLook;
         data.Cleaned = Data.Cleaned; data.CarrotFonts = Data.CarrotFonts; data.FontDnaFonts = Data.FontDnaFonts;
         data.SkipPages = Data.SkipPages.Where(id => data.Pages.Any(p => p.Id == id)).ToList();
         Data = data; _undo.Clear(); Save();
+    }
+
+    /// <summary>Koharu에 남아 있는 세로 글 상자와 그 말풍선 모양을 이어 쓴다. 없으면 그 상자를 원래 틀로 잘못 본다.</summary>
+    void KeepVertical(SessionData to)
+    {
+        to.VerticalBoxes = Data.VerticalBoxes;
+        foreach (var id in Data.VerticalBoxes.Keys)
+            if (Data.Shapes.TryGetValue(id, out var p)) to.Shapes.TryAdd(id, p);
     }
 
     /// <summary>
@@ -255,15 +307,17 @@ public sealed class Session
     /// </summary>
     public void Clear()
     {
-        Data = new SessionData
+        var fresh = new SessionData
         {
             ProjectKey = Data.ProjectKey, Memo = Data.Memo, Glossary = Data.Glossary,
-            SkipSfx = Data.SkipSfx, SkipPages = Data.SkipPages,
+            SkipSfx = Data.SkipSfx, TranslateMarks = Data.TranslateMarks, SkipPages = Data.SkipPages,
             Typeset = Data.Typeset, TypesetFont = Data.TypesetFont, KoharuLook = Data.KoharuLook,
             Cleaned = Data.Cleaned, // 리셋해도 Koharu의 글자 지운 결과는 그대로 남는다
             CarrotFonts = Data.CarrotFonts,   // 글꼴 판단은 Koharu 블록에 붙은 것이라 남긴다
             FontDnaFonts = Data.FontDnaFonts,
         };
+        KeepVertical(fresh);
+        Data = fresh;
         _undo.Clear();
         Save();
     }
@@ -280,9 +334,25 @@ public sealed class Session
         Save();
     }
 
-    /// <summary>이 블록을 번역에서 빼는지(효과음이거나 손으로 뺀 것).</summary>
+    /// <summary>이 블록을 번역에서 빼는지(문장 기호만 있거나 효과음이거나 손으로 뺀 것).</summary>
     public bool Skipped(BlockInfo b) =>
-        Data.SkipOverride.TryGetValue(b.Id, out var s) ? s : Data.SkipSfx && b.IsSfx;
+        Data.SkipOverride.TryGetValue(b.Id, out var s) ? s : b.IsMarks ? !Data.TranslateMarks : Data.SkipSfx && b.IsSfx;
+
+    /// <summary>문장 기호만 있는 블록을 번역할지 정한다([문장기호 번역]). 넣으면 번역도 바로 채운다.</summary>
+    public void SetMarks(bool on) { Data.TranslateMarks = on; FillMarks(); Save(); }
+
+    /// <summary>번역에 넣은 기호 블록 가운데 번역이 없는 것을 채운다. 모델에 묻지 않고 기호 표로 바꾼다. 긴 작업이 읽는 중일 수 있어 새 사전으로 바꿔 넣는다.</summary>
+    public void FillMarks()
+    {
+        int n = Data.Models.Count;
+        if (Data.Stage != "translated" || n == 0) return;
+        var need = Data.Blocks.Where(b => b.IsMarks && !Skipped(b)
+            && !(Data.Candidates.TryGetValue(b.Id, out var c) && c.Count == n && c.Any(t => !string.IsNullOrWhiteSpace(t)))).ToList();
+        if (need.Count == 0) return;
+        var all = new Dictionary<string, List<string>>(Data.Candidates);
+        foreach (var b in need) all[b.Id] = Enumerable.Repeat(BlockInfo.KoreanMarks(b.Source), n).ToList();
+        Data.Candidates = all;
+    }
 
     /// <summary>Koharu에서 숨길 블록: 빠졌고 직접 고친 글도 없는 것.</summary>
     public bool Hidden(BlockInfo b) =>
@@ -291,6 +361,7 @@ public sealed class Session
     public void SetSkip(string block, bool? skip)
     {
         if (skip == null) Data.SkipOverride.Remove(block); else Data.SkipOverride[block] = skip.Value;
+        FillMarks();
         Save();
     }
 

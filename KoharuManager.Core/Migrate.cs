@@ -49,27 +49,46 @@ public static class Migrate
     public static ProjectRecord? LastOpened(DataStore store) =>
         store.Projects().Where(p => p.Saved.Length > 0).OrderByDescending(p => p.Saved, StringComparer.Ordinal).FirstOrDefault();
 
+    /// <summary>파일이 있던 드라이브가 지금 없는지.</summary>
+    public static bool DriveGone(string file) => Path.GetPathRoot(file) is { Length: > 0 } root && !Directory.Exists(root);
+
+    /// <summary>
+    /// 옮겨진 .khr을 파일 안의 id로 찾는다. 있던 폴더와 projects 폴더에서는 이름이 바뀐 것도 찾고,
+    /// 저장 폴더와 그 바로 아래 폴더(번들 폴더)에서는 이름이 같은 파일만 본다(파일이 크고 많아 다 읽으면 오래 걸린다).
+    /// 있던 드라이브가 없으면(뺐거나 문자가 바뀜) 저장 폴더만 본다: 켤 때마다 projects 폴더를 다 읽으면 느리다.
+    /// </summary>
+    public static string? FindMoved(string file, string id, string key, string projectsDir, string saveDir)
+    {
+        bool gone = DriveGone(file);
+        foreach (var dir in new[] { Path.GetDirectoryName(file), projectsDir }.Where(d => !gone && !string.IsNullOrEmpty(d)).Distinct(StringComparer.OrdinalIgnoreCase))
+            if ((Pipeline.FindProjectFile(dir!, id) ?? (key == id ? null : Pipeline.FindProjectFile(dir!, key))) is { } f) return f;
+        if (saveDir.Length == 0 || !Directory.Exists(saveDir)) return null;
+        try
+        {
+            return Directory.GetDirectories(saveDir).Prepend(saveDir).Select(d => Path.Combine(d, Path.GetFileName(file)))
+                .FirstOrDefault(f => File.Exists(f) && (Pipeline.IsProject(f, id) || Pipeline.IsProject(f, key)));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// <summary>
     /// 켤 때: 데이터 파일의 프로젝트 중 .khr 파일이 없어진 것. 같은 폴더나 Koharu projects 폴더에서 이름만 바뀐 것은 파일 안 id로 다시 찾아 기록을 고친다.
     /// 파일 위치를 한 번도 알아낸 적 없는 작업(예전 작업 폴더에서 옮겨 온 것)은 지워졌다고 할 수 없으므로 넣지 않는다:
     /// Koharu에서 그 프로젝트를 열고 [코하루 연결]을 누르면 위치가 기록된다.
     /// </summary>
-    public static List<ProjectRecord> MissingProjects(DataStore store, string projectsDir)
+    public static List<ProjectRecord> MissingProjects(DataStore store, string projectsDir, string saveDir = "")
     {
         var miss = new List<ProjectRecord>();
         bool changed = false;
         foreach (var rec in store.Projects())
         {
             if (rec.File.Length == 0 || File.Exists(rec.File)) continue;
-            string? f = null;
-            foreach (var dir in new[] { Path.GetDirectoryName(rec.File), projectsDir }.Where(d => !string.IsNullOrEmpty(d)).Distinct())
-                if ((f = Pipeline.FindProjectFile(dir!, rec.KoharuId) ?? Pipeline.FindProjectFile(dir!, rec.Key)) != null) break;
-            if (f != null)
+            if (FindMoved(rec.File, rec.KoharuId, rec.Key, projectsDir, saveDir) is { } f)
             {
                 rec.File = f; rec.Name = Path.GetFileNameWithoutExtension(f);
                 store.PutProject(rec); changed = true;
             }
-            else miss.Add(rec);
+            else if (!DriveGone(rec.File)) miss.Add(rec);   // 외장 드라이브를 뺀 것은 지운 것이 아니다
         }
         if (changed) store.Flush();
         return miss;

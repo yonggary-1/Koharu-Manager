@@ -76,6 +76,8 @@ public static class Koharu
         var size = pg["size"] ?? pg;
         if (TryNum(size["width"], out var w)) info.Width = w;
         if (TryNum(size["height"], out var h)) info.Height = h;
+        if (pg["background"] is JsonObject bg && bg["region"] is { } r && TryNum(r["x"], out var rx) && TryNum(r["y"], out var ry) && TryNum(r["width"], out var rw) && TryNum(r["height"], out var rh))
+            info.Cut = new PageCut(bg["file"]?.ToString() ?? "", rx, ry, rw, rh);
         var blocks = new List<BlockInfo>();
         // area: 블록을 품은 가장 가까운 묶음(balloon·panel), 없으면 page
         // balloon: 블록 하나만 든 말풍선의 ID(번역 틀을 말풍선 외곽선으로 바꿀 때 씀)

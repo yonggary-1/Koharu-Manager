@@ -19,7 +19,7 @@
     <button id="btnSave" class="hide" title="고른 것·직접 고친 글·보던 쪽을 저장합니다(Ctrl+S). 창을 닫고 다음에 코하루에 같은 프로젝트를 열어 [코하루 연결]을 누르면 이어서 고릅니다">저장</button>
     <span id="proj" class="muted"></span>
     <span class="barGroup">
-      <button id="btnExport" class="hide" title="먼저 코하루에 반영하고(바뀐 것만 써 넣음), 아직 안 지운 글자를 지운 뒤 고른 폴더에 JPG로 내보냅니다. 저장 방식은 오른쪽 라디오 단추로 고릅니다">JPG 내보내기</button>
+      <button id="btnExport" class="hide" title="먼저 코하루에 반영하고(바뀐 것만 써 넣음), 아직 안 지운 글자를 지운 뒤 고른 폴더에 JPG로 내보냅니다. 저장 방식은 오른쪽 라디오 단추로 고릅니다.&#10;원본 압축 파일에 하위 폴더가 여럿이면 그 폴더 구조대로 나눠 내보냅니다">JPG 내보내기</button>
       <span id="exportMode" class="seg hide" title="JPG 내보내기 저장 방식. 폴더·zip 이름은 프로젝트 이름이고, 같은 이름이 있으면 뒤에 날짜·시간을 붙입니다">
     <label class="chk"><input type="radio" name="xmode" value="none"> 없음</label>
     <label class="chk"><input type="radio" name="xmode" value="folder"> 폴더 생성</label>
@@ -55,6 +55,7 @@
       <select id="typesetFont"></select></label>
     <button id="btnFind" title="찾기·바꾸기 (Ctrl+F, Ctrl+H)">찾기·바꾸기</button>
     <button id="btnUndo" title="마지막 일괄 바꾸기 되돌리기">되돌리기</button>
+    <button id="btnMarks" class="toggle" aria-pressed="false">문장기호 번역</button>
   </div>
 </header>
 

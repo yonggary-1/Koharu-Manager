@@ -338,6 +338,7 @@ async function runBundle() {
   if (!confirm(`파일 ${n}개를 차례로 번역합니다.\n\n`
     + '파일마다 코하루에 프로젝트를 만들고, 글자 찾기·OCR·글자 지우기·번역을 한 뒤 코하루에 반영하고 저장합니다.\n'
     + '그동안 코하루를 껐다 켜며, 다 끝나면 코하루를 끕니다. 진행 중에는 코하루를 만지지 마세요.\n'
+    + `\n새 프로젝트를 저장할 곳: ${st.cfg.saveDir ? `${st.cfg.saveDir} 안의 번들 이름 폴더` : '코하루의 projects 폴더'}\n`
     + (redo ? '\n끝난 파일에서 고른 것·직접 고친 글은 지워집니다.\n' : '') + '\n진행할까요?')) return;
   showClosed();
   const job = run('배치 실행', 'bundleRun', { id, redo });
@@ -529,6 +530,7 @@ async function loadData() {
   st.blockById = new Map();
   for (const b of st.data.blocks) { st.blocksByPage[b.page].push(b); st.blockById.set(b.id, b); }
   $('btnUndo').disabled = !st.data.undo;
+  showMarks();
 }
 
 async function openPick() {
@@ -554,6 +556,21 @@ function allSame(b) {
 }
 // 빠진 블록: 번역하지 않고 Koharu에서 숨겨 원래 그림을 남긴다(직접 고친 글이 있으면 그 글을 넣는다)
 function isSkipped(b) { return b.skipped; }
+// [문장기호 번역]: 글자 없이 문장 기호만 있는 블록은 기본으로 빼고, 누른 동안만 번역에 넣는다(사용자 지시 2026-12-25)
+function showMarks() {
+  const b = $('btnMarks'), on = !!st.data.translateMarks, n = st.data.blocks.filter((x) => x.isMarks).length;
+  b.classList.toggle('pressed', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  b.disabled = !n && !on;
+  b.title = !n ? '이 프로젝트에는 문장 기호만 있는 블록이 없습니다'
+    : on ? `문장 기호만 있는 블록 ${n}개를 번역에 넣은 상태입니다. 다시 누르면 빼고 원래 그림을 남깁니다`
+    : `문장 기호만 있는 블록 ${n}개는 번역하지 않고 원래 그림을 남깁니다. 누르면 번역에 넣고, 한국에서 쓰지 않는 기호를 한국에서 쓰는 기호로 바꿉니다`;
+}
+async function toggleMarks() {
+  if (st.busy) { popup('문장기호 번역', '다른 작업이 진행 중입니다. 끝나거나 멈춘 뒤 다시 하세요', true); return; }
+  const on = !st.data.translateMarks;
+  try { await flushTyping(); await call('marks', { on }); } catch (e) { setStatus(e.message, true); return; }
+  await openPick();
+}
 async function setSkip(id, skip) {
   await call('skip', { block: id, skip });
   await loadData(); renderList(); select(id, false);
@@ -790,10 +807,10 @@ function renderList() {
     cands.forEach((t, i) => { const g = groups.find((x) => x.text === t); g ? g.idx.push(i) : groups.push({ text: t, idx: [i] }); });
     const added = isAdded(b.id);
     const where = (added ? '<span class="tag added" title="[글자 블록 추가]로 넣은 블록">넣은 블록</span>' : '')
-      + (b.isSfx ? '<span class="tag">효과음</span>' : b.inBalloon ? '' : '<span class="tag">말풍선 밖</span>');
+      + (b.isMarks ? '<span class="tag">기호만</span>' : b.isSfx ? '<span class="tag">효과음</span>' : b.inBalloon ? '' : '<span class="tag">말풍선 밖</span>');
     el.innerHTML = `<div class="src"><b>#${b.no}</b><span>${esc(b.source) || '<i class="muted">(원문 없음)</i>'}</span>${fold ? `<span class="same" title="모든 모델의 번역이 같습니다. 직접 고치려면 위의 [동일 번역 축소]를 푸세요">${esc(cands[0]) || '<i class="muted">(빈 번역)</i>'}</span>` : ''}${where}<span class="grow"></span>
       ${added ? '<button class="srcBtn" title="원문을 직접 고칩니다(Koharu 원문도 바뀜)">원문 고치기</button><button class="delBtn" title="넣은 블록을 Koharu와 목록에서 지웁니다">블록 지우기</button>' : ''}
-      <button class="skipBtn" title="${skip ? '번역에 넣습니다(윗줄 [코하루에서 읽어오기]를 누르면 후보가 생깁니다)' : '번역에서 빼고 원래 그림을 남깁니다'}">${skip ? '넣기' : '빼기'}</button>
+      <button class="skipBtn" title="${skip ? (b.isMarks ? '번역에 넣습니다' : '번역에 넣습니다(윗줄 [코하루에서 읽어오기]를 누르면 후보가 생깁니다)') : '번역에서 빼고 원래 그림을 남깁니다'}">${skip ? '넣기' : '빼기'}</button>
       ${skip && ch.custom == null ? '' : '<button class="dirBtn"></button>'}
       <button class="icon zoom" title="이 부분 크게 보기">🔍</button></div>`;
     el.querySelector('.skipBtn').onclick = (e) => { e.stopPropagation(); setSkip(b.id, !skip); };
@@ -998,14 +1015,25 @@ async function apply() {
     popup('코하루에 반영', `${r.changed}블록을 바꿨습니다` + (r.cleaned ? `, 글자 지우기 ${r.cleaned}블록` : '') + (ns ? ` · 하한 아래로 줄인 블록 ${ns}개(빨간 상자)` : '') + (kept ? ' · ' + keptText(kept) : ''), false, kept > 0);
   } catch {}
 }
+// 원본 압축 파일의 하위 폴더 그대로 나눠 내보낸다(사용자 지시 2026-12-26). 원본이 자리에 없거나, 원본을 모르는데 쪽 이름이 겹칠 때만 묻는다
+const SOURCE_ASK = {
+  missing: '원본 압축 파일이 넣었던 자리에 없어, 하위 폴더가 있었는지 확인할 수 없습니다.',
+  unknown: '이름이 같은 쪽이 있습니다. 여러 폴더가 든 압축 파일로 만든 프로젝트로 보입니다.',
+};
 async function exportJpg() {
+  let ask = '', source = null;
+  try { ask = await call('exportAsk'); } catch (e) { popup('JPG 내보내기', e.message, true); return; }
+  if (ask && confirm(SOURCE_ASK[ask] + '\n원본 압축 파일을 고르면 그 폴더 구조대로 나눠 내보냅니다.\n\n[확인] 원본 고르기   [취소] 나누지 않고 한 폴더에 내보내기')) {
+    source = await call('pickSource');
+    if (!source) return;
+  }
   const dest = await call('pickFolder');
   if (!dest) return;
   const mode = exportMode();
   try {
-    const r = await run('코하루에 반영하고 JPG 내보내기', 'export', { dest, mode, quality: 92 });
+    const r = await run('코하루에 반영하고 JPG 내보내기', 'export', { dest, mode, quality: 92, source });
     const kept = await refreshSmall();
-    popup('JPG 내보내기', `${r.files}개를 내보냈습니다: ${r.path}` + (r.changed ? ` · 코하루에 반영한 블록 ${r.changed}개` : '') + (kept ? ' · ' + keptText(kept) : ''), false, kept > 0);
+    popup('JPG 내보내기', `${r.files}개를 내보냈습니다: ${r.path}` + (r.folders ? ` · 원본 압축 파일의 폴더 구조대로 ${r.folders}개 폴더에 나눴습니다` : '') + (r.note ? ` · ${r.note}` : '') + (r.changed ? ` · 코하루에 반영한 블록 ${r.changed}개` : '') + (kept ? ' · ' + keptText(kept) : ''), false, kept > 0 || !!r.note);
   } catch {}
 }
 // 내보내기 저장 방식(없음·폴더 생성·zip 파일 생성): 고른 것을 기억한다
@@ -1049,6 +1077,7 @@ function showKey(k) { return k.replace('Key', '').replace('Digit', '').replace('
 function gb(n) { return (n / 1e9).toFixed(1) + ' GB'; }
 async function openSettings() {
   const draft = Object.fromEntries(KEY_ACTIONS.map((a) => [a.cfg, [...(st.cfg[a.cfg] || [])]]));
+  let saveDir = st.cfg.saveDir || '';   // 새 프로젝트를 둘 폴더(비면 코하루의 projects)
   let carrot = null;   // 당근 글꼴 칸(설치 상태·판단 현황). 다 읽으면 다시 그린다.
   let spc = null;      // 장평·자간 칸(켬·끔, 잰 값).
   let dna = null;      // FontDNA 칸(모델·후보 색인·판단 현황).
@@ -1060,7 +1089,7 @@ async function openSettings() {
   const byFile = new Map(ms.found.map((m) => [m.file.toLowerCase(), m]));
   for (const p of pick) { const f = byFile.get(p.file.toLowerCase()); if (f) { p.name = f.name; p.missing = false; } }
   // 칸을 다 펴면 창보다 길어져서 하나씩 보인다(사용자 지시 2026-12-25: 스크롤바가 안 생기게)
-  const TABS = [['model', '번역 모델'], ['keys', '단축키'], ['carrot', '당근 글꼴'], ['dna', 'FontDNA·장평'], ['legal', '라이선스']];
+  const TABS = [['model', '번역 모델'], ['save', '저장 폴더'], ['keys', '단축키'], ['carrot', '당근 글꼴'], ['dna', 'FontDNA·장평'], ['legal', '라이선스']];
   let tab = 'model';
   const render = () => {
     const chosen = new Set(pick.map((p) => p.file.toLowerCase()));
@@ -1084,7 +1113,7 @@ async function openSettings() {
         : '<div class="muted">고른 모델이 없습니다. 아래에서 고르세요.</div>'}</div>
       <div class="muted">찾은 모델 ${ms.found.length}개 (Koharu 먼저, 그다음 프로그램 이름 순)${notFound.length ? ` · 목록에 없는 프로그램: ${esc(notFound.map((p) => p.includes('(') ? p : p + '(설치 안 됨)').join(', '))}` : ''}</div>
       <div class="mlist">${rows || '<div class="muted">찾은 모델이 없습니다.</div>'}</div>
-      </div><div class="spane" data-pane="keys"><div><b>단축키</b> <span class="muted">번역 고르기 화면에서 씁니다. 글을 치는 칸에 있을 때는 듣지 않습니다(Esc로 나옴).</span></div>
+      </div><div class="spane" data-pane="save">${saveDirHtml(saveDir)}</div><div class="spane" data-pane="keys"><div><b>단축키</b> <span class="muted">번역 고르기 화면에서 씁니다. 글을 치는 칸에 있을 때는 듣지 않습니다(Esc로 나옴).</span></div>
       ${KEY_ACTIONS.map((a) => a.cfg).map((w) => `<div><b>${KEY_ACTIONS.find((a) => a.cfg === w).label}</b>
         <div class="keys">${draft[w].map((k, i) => `<span class="key">${esc(showKey(k))}<button data-w="${w}" data-i="${i}">✕</button></span>`).join('')}
         <button class="add" data-w="${w}">키 추가</button></div></div>`).join('')}
@@ -1124,6 +1153,11 @@ async function openSettings() {
       };
       window.addEventListener('keydown', h, true);
     }));
+    $('sdPick').onclick = async () => {
+      try { const d = await call('pickSaveDir'); if (d) { saveDir = d; keepScroll(() => {}); } }
+      catch (e) { $('keyMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    };
+    $('sdClear').onclick = () => { saveDir = ''; keepScroll(() => {}); };
     const reCarrot = async (args) => {
       try { carrot = await call('carrotFonts', args); } catch (e) { carrot = { error: e.message }; }
       if ($('dlg').querySelector('#carrotBox')) keepScroll(() => {});
@@ -1173,6 +1207,7 @@ async function openSettings() {
     $('kSave').onclick = async () => {
       try {
         if (pick.some((p) => p.missing)) { $('keyMsg').innerHTML = '<span class="err">파일이 없는 모델을 빼고 저장하세요.</span>'; return; }
+        if (saveDir !== (st.cfg.saveDir || '')) st.cfg.saveDir = await call('saveDir', { dir: saveDir });
         st.cfg.models = await call('saveModels', { files: pick.map((p) => p.file) });
         await call('saveKeys', draft);
         Object.assign(st.cfg, draft); showKeyTips(); closeModal();
@@ -1196,6 +1231,16 @@ async function openSettings() {
     const l = $('dlg').querySelector('.mlist'), y = l ? l.scrollTop : 0;
     if ($('dlg').querySelector('#carrotBox')) { render(); const n = $('dlg').querySelector('.mlist'); if (n) n.scrollTop = y; }
   }
+}
+
+/** 설정 창의 저장 폴더 칸(사용자 지시 2026-12-26). dir: 고른 폴더, 비면 코하루의 projects 폴더. */
+function saveDirHtml(dir) {
+  return `<div><b>저장 폴더</b> <span class="muted">[배치 실행]과 [파일 하나 번역]으로 새로 만드는 코하루 프로젝트(.khr)를 두는 곳입니다.</span></div>
+    <div class="row"><span id="sdPath" class="grow path">${dir ? esc(dir) : `코하루의 projects 폴더 <span class="muted">${esc(st.cfg.projectsDir || '')}</span>`}</span>
+      <button id="sdPick">폴더 고르기</button><button id="sdClear" ${dir ? '' : 'disabled'}>기본 폴더로</button></div>
+    <div class="muted">폴더를 고르면 번들마다 그 안에 번들 이름으로 폴더를 만들어 저장합니다. 파일 하나만 번역한 것은 고른 폴더에 바로 저장합니다.</div>
+    <div class="muted">이미 만든 프로젝트는 옮기지 않습니다. 여기에 저장한 프로젝트는 코하루 첫 화면의 목록에 나오지 않으니, 번들 창의 [열기]를 누르거나 .khr 파일을 두 번 눌러 여세요.</div>
+    <div class="muted">옆에 생기는 .khr-wal 파일에도 번역이 들어 있습니다. 옮기거나 복사할 때는 코하루를 끄고 두 파일을 함께 옮기세요. 네트워크 드라이브(NAS)는 쓸 수 없습니다.</div>`;
 }
 
 /** 설정 창의 장평·자간 칸. c: spacing 명령의 답(없으면 읽는 중). */
@@ -1537,6 +1582,7 @@ window.addEventListener('resize', () => st.data && renderBoxes());
   $('viewTrans').onclick = () => setView('trans');
   $('btnFind').onclick = () => openFind(false);
   $('btnUndo').onclick = undo;
+  $('btnMarks').onclick = toggleMarks;
   $('btnSettings').onclick = openSettings;
   $('btnWork').onclick = openWork;
   $('btnReset').onclick = reset;

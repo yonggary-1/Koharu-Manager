@@ -203,8 +203,8 @@ public sealed class Pipeline
         }
     }
 
-    /// <summary>번역할 블록(빠진 블록·번역 안 하는 쪽 제외), 순서대로.</summary>
-    List<BlockInfo> Todo() => Need.Data.Blocks.Where(b => !Need.Skipped(b) && !Need.PageSkipped(b.Page)).ToList();
+    /// <summary>모델에 번역시킬 블록(빠진 블록·번역 안 하는 쪽 제외), 순서대로. 문장 기호만 있는 블록은 넣었어도 모델에 묻지 않는다(Session.FillMarks).</summary>
+    List<BlockInfo> Todo() => Need.Data.Blocks.Where(b => !b.IsMarks && !Need.Skipped(b) && !Need.PageSkipped(b.Page)).ToList();
 
     /// <summary>모델 구성이 바뀌었거나 아직 번역 전이면 전부 다시 번역해야 한다.</summary>
     bool MustFull()
@@ -264,7 +264,7 @@ public sealed class Pipeline
             var (_, blocks) = await Koharu.ReadPage(K, page.Index, page.Id, ct);
             fresh.AddRange(blocks);
             // 식자 계산은 한 번 받은 번역 틀을 세션에 두고 쓰므로, Koharu에서 틀을 옮기거나 바꿨는지 따로 본다
-            foreach (var b in blocks.Where(b => b.Look?["frame"]?["box"] is JsonObject && d.Shapes.ContainsKey(b.Id))) frames[b.Id] = "";   // 경로 틀을 상자로 바꿈
+            foreach (var b in blocks.Where(b => b.Look?["frame"]?["box"] is JsonObject && d.Shapes.ContainsKey(b.Id) && !OurBox(b))) frames[b.Id] = "";   // 경로 틀을 상자로 바꾸거나 세로 글 상자를 옮김
             foreach (var b in blocks.Where(b => b.Look?["frame"]?["path"] is JsonObject && d.Shapes.ContainsKey(b.Id)))
             {
                 var p = await Koharu.FramePath(K, b.Id, ct);
@@ -284,6 +284,12 @@ public sealed class Pipeline
         var p = Typeset.PathPolygon(a); var q = Typeset.PathPolygon(b);
         return p != null && q != null && p.Count == q.Count && p.Zip(q).All(x => Math.Abs(x.First.Item1 - x.Second.Item1) <= 1 && Math.Abs(x.First.Item2 - x.Second.Item2) <= 1);
     }
+
+    /// <summary>지금 번역 틀이 세로 글을 놓으려고 매니저가 보낸 상자 그대로인지. 그러면 식자 계산은 상자 대신 말풍선 모양(Shapes)을 쓴다.</summary>
+    bool OurBox(BlockInfo b) => b.Look?["frame"]?["box"]?["bounds"] is JsonObject r && Need.Data.Shapes.ContainsKey(b.Id)
+        && Need.Data.VerticalBoxes.TryGetValue(b.Id, out var sent) && sent.Any(x => SameBox(x, ToBox(r)));
+
+    static Box ToBox(JsonNode r) => new() { X = Num(r["x"]), Y = Num(r["y"]), W = Num(r["width"]), H = Num(r["height"]) };
 
     static bool SameBox(Box? a, Box? b) => a == null || b == null ? a == b
         : Math.Abs(a.X - b.X) < 1 && Math.Abs(a.Y - b.Y) < 1 && Math.Abs(a.W - b.W) < 1 && Math.Abs(a.H - b.H) < 1;
@@ -361,10 +367,11 @@ public sealed class Pipeline
             Need.SetChoice(id, same >= 0 ? same : pick, same >= 0 ? null : text);
         }
         foreach (var (id, dir) in f.Dirs) Need.SetDirection(id, dir);
-        foreach (var (id, p) in f.Frames) { if (p.Length == 0) d.Shapes.Remove(id); else d.Shapes[id] = p; if (!d.KoharuFrames.Contains(id)) d.KoharuFrames.Add(id); }
+        foreach (var (id, p) in f.Frames) { d.VerticalBoxes.Remove(id); if (p.Length == 0) d.Shapes.Remove(id); else d.Shapes[id] = p; if (!d.KoharuFrames.Contains(id)) d.KoharuFrames.Add(id); }
         var live = f.Blocks.Select(b => b.Id).ToHashSet();
         foreach (var id in d.Written.Keys.Where(id => !live.Contains(id)).ToList()) d.Written.Remove(id);
         d.KoharuFrames.RemoveAll(id => !live.Contains(id));
+        foreach (var id in d.VerticalBoxes.Keys.Where(id => !live.Contains(id)).ToList()) d.VerticalBoxes.Remove(id);
         // 지금 Koharu 글을 새 기준으로 남긴다: 다음에는 이 뒤에 고친 것만 가져온다
         foreach (var b in f.Blocks)
             if (!string.IsNullOrWhiteSpace(b.Original)) d.Written[b.Id] = new WrittenText { Text = b.Original, Base = Need.Selected(b.Id), Dir = DirOf(b) };
@@ -658,7 +665,7 @@ public sealed class Pipeline
         var b = d.Blocks.FirstOrDefault(x => x.Id == id);
         d.Blocks.RemoveAll(x => x.Id == id);
         d.Added.Remove(id); d.Candidates.Remove(id); d.Choices.Remove(id); d.SkipOverride.Remove(id);
-        d.Cleaned.Remove(id); d.Shapes.Remove(id); d.KoharuLook.Remove(id); d.TypesetVertical.Remove(id);
+        d.Cleaned.Remove(id); d.Shapes.Remove(id); d.KoharuLook.Remove(id); d.TypesetVertical.Remove(id); d.VerticalBoxes.Remove(id);
         if (d.Directions.ContainsKey(id)) Need.SetDirection(id, null);
         if (b != null) Renumber(b.Page);
         Need.ClearUndo();
@@ -708,7 +715,7 @@ public sealed class Pipeline
         var todo = Todo();
         bool full = all || MustFull();
         var need = full ? Enumerable.Range(0, todo.Count).ToHashSet() : Missing(todo);
-        if (need.Count == 0) { Say("translate", "새로 번역할 블록이 없음"); return; }
+        if (need.Count == 0) { Need.FillMarks(); Need.Save(); Say("translate", "새로 번역할 블록이 없음"); return; }
         Say("translate", full
             ? $"번역할 블록 {todo.Count}개, 뺀 블록 {d.Blocks.Count - todo.Count}개 (번역 안 하는 쪽 {d.SkipPages.Count}개)"
             : $"번역이 없는 블록 {need.Count}개만 번역 (앞뒤 문맥은 함께 보냄)");
@@ -744,6 +751,7 @@ public sealed class Pipeline
         foreach (var i in need)
             d.Candidates[todo[i].Id] = results.Select(r => r[i]).ToList();
         d.Stage = "translated";
+        Need.FillMarks();
         Need.Save();
     }
 
@@ -886,9 +894,10 @@ public sealed class Pipeline
         // 블록이 여럿인 말풍선(Balloon 없음, BalloonLayer 있음)의 상자 틀 블록도 말풍선 외곽선을 블록 사이 가운데 선으로 나눠 틀로 쓴다.
         var mates = current.Values.Where(b => b.BalloonLayer != null && b.Box != null).GroupBy(b => b.BalloonLayer!).ToDictionary(g => g.Key, g => g.ToList());
         bool Multi(BlockInfo b) => b.Balloon == null && b.BalloonLayer != null && mates.TryGetValue(b.BalloonLayer, out var m) && m.Count > 1;
+        bool Framed(BlockInfo b) => b.Look?["frame"]?["path"] is JsonObject || OurBox(b);   // 말풍선 모양이 틀이거나, 그 안에 매니저가 세로 글 상자를 놓은 것
         var toPath = want.Keys.Where(id => !Need.Data.KoharuFrames.Contains(id) && (current[id].Balloon != null || Multi(current[id])) && current[id].Box != null
-            && (current[id].Look?["frame"]?["box"] is JsonObject || (current[id].Balloon != null && current[id].Look?["frame"]?["path"] is JsonObject && Others(current[id]).Count > 0)
-                || (current[id].Balloon == null && current[id].Look?["frame"]?["path"] is JsonObject && Need.Data.Shapes.ContainsKey(id)))).ToList();   // 나눠 만든 틀은 다시 계산(바뀐 것만 보냄)
+            && ((current[id].Look?["frame"]?["box"] is JsonObject && !OurBox(current[id])) || (current[id].Balloon != null && Framed(current[id]) && Others(current[id]).Count > 0)
+                || (current[id].Balloon == null && Framed(current[id]) && Need.Data.Shapes.ContainsKey(id)))).ToList();   // 나눠 만든 틀은 다시 계산(바뀐 것만 보냄)
         var framed = new List<string>();
         if (toPath.Count > 0)
         {
@@ -896,7 +905,7 @@ public sealed class Pipeline
             foreach (var id in toPath)
             {
                 var b = current[id];
-                bool wasBox = b.Look?["frame"]?["box"] is JsonObject;
+                bool ours = OurBox(b), wasBox = !ours && b.Look?["frame"]?["box"] is JsonObject;
                 var outline = await Koharu.BalloonOutline(K, b.Balloon ?? b.BalloonLayer!, ct);
                 var poly = string.IsNullOrEmpty(outline) ? null : Typeset.PathPolygon(outline);
                 if (poly == null) continue;
@@ -907,9 +916,11 @@ public sealed class Pipeline
                     if (poly.Count >= 3) poly = Typeset.ClipNear(poly, mates[b.BalloonLayer!].Where(o => o.Id != b.Id).Select(o => o.Box!), b.Box!);
                 }
                 if (poly.Count < 3) continue;
+                if (b.Balloon != null) poly = Typeset.ClipSide(poly, b.Box!);
                 var path = Typeset.ToPath(poly);
                 if (!wasBox && Need.Data.Shapes.TryGetValue(id, out var old) && old == path) continue;   // 이미 잘라 낸 틀
                 Need.Data.Shapes[id] = path;             // 식자 계산이 쓰는 말풍선 모양
+                if (ours) continue;                      // Koharu의 틀은 세로 글 상자: 식자 계산이 새 모양으로 다시 정한다
                 framed.Add(id);
                 Need.Data.KoharuLook.Remove(id);         // 상자 틀은 Koharu 원래 모양이 아니다: 말풍선 틀을 원래 모양으로 다시 남기게
                 fops.Add(new JsonObject
@@ -995,27 +1006,35 @@ public sealed class Pipeline
             foreach (var id in want.Keys)
                 if (d.KoharuLook.TryGetValue(id, out var js))
                 {
-                    ops.Add(new JsonObject { ["op"] = "update_layer", ["layer"] = id, ["patch"] = new JsonObject { ["translation"] = RestoreLook(JsonNode.Parse(js), d.Shapes.GetValueOrDefault(id)) } });
-                    d.KoharuLook.Remove(id); dirty = true;
+                    ops.Add(new JsonObject { ["op"] = "update_layer", ["layer"] = id, ["patch"] = new JsonObject { ["translation"] = RestoreLook(JsonNode.Parse(js), d.Shapes.GetValueOrDefault(id), current[id].Look?["frame"]?["box"] is JsonObject) } });
+                    d.KoharuLook.Remove(id); d.VerticalBoxes.Remove(id); dirty = true;
                 }
             if (dirty) Need.Save();
             return ops;
         }
         var ts = S.Typeset.For(d.TypesetFont);
         var fset = S.Typeset.Fonts.FirstOrDefault(f => f.Id == d.TypesetFont);
-        var carrot = fset?.Carrot == true ? await CarrotFor(want.Keys, ct) : null;
-        var dna = fset?.FontDna == true ? await FontDnaFor(want.Keys, ct) : null;
+        // 기본으로 뺀 기호 블록("..." 등)도 쪽 글자 크기를 정할 때는 함께 센다(Koharu에는 보내지 않음).
+        // 세지 않으면 [문장기호 번역]을 켜고 끌 때마다 같은 쪽 다른 글의 크기와 방향이 바뀐다
+        var pagesNow = want.Keys.Select(id => current[id].Page).ToHashSet();
+        var ghosts = current.Values.Where(b => b.IsMarks && pagesNow.Contains(b.Page) && !want.ContainsKey(b.Id) && !d.SkipOverride.ContainsKey(b.Id)).ToList();
+        var counted = want.Keys.Concat(ghosts.Select(b => b.Id)).ToList();
+        var carrot = fset?.Carrot == true ? await CarrotFor(counted, ct) : null;
+        var dna = fset?.FontDna == true ? await FontDnaFor(counted, ct) : null;
         var spacing = S.Typeset.MatchSpacing ? await SpacingFor(dna != null, ct) : null;
-        foreach (var page in want.Keys.Select(id => current[id]).GroupBy(b => b.Page))
+        foreach (var page in counted.Select(id => current[id]).GroupBy(b => b.Page))
         {
             var items = new List<Typeset.Item>();
+            var reshaped = new HashSet<string>();   // 말풍선 모양을 잘라 내 틀을 다시 보낼 블록
             foreach (var b in page)
             {
-                var text = want[b.Id];
+                bool ghost = !want.TryGetValue(b.Id, out var text);
+                if (ghost) text = BlockInfo.KoreanMarks(b.Source);
                 if (string.IsNullOrWhiteSpace(text)) continue;
                 var frame = b.Look?["frame"];
                 Typeset.Shape? shape = null;
-                if (frame?["path"] is JsonObject)
+                bool framed = frame?["path"] is JsonObject || OurBox(b);
+                if (framed)
                 {
                     if (!d.Shapes.TryGetValue(b.Id, out var p))
                     {
@@ -1024,12 +1043,27 @@ public sealed class Pipeline
                         d.Shapes[b.Id] = p; dirty = true;
                     }
                     var poly = Typeset.PathPolygon(p);
+                    if (poly != null && b.Balloon != null && b.Box != null && !d.KoharuFrames.Contains(b.Id))
+                    {
+                        // 말풍선의 글 가운데 한쪽 줄만 찾은 것이면 그 줄 자리만 쓴다
+                        var cut = Typeset.ClipSide(poly, b.Box);
+                        if (!ReferenceEquals(cut, poly))
+                        {
+                            poly = cut; d.Shapes[b.Id] = Typeset.ToPath(cut); reshaped.Add(b.Id); dirty = true;
+                            Say("apply", $"{b.Page + 1}쪽 #{b.No}: 말풍선에 찾지 못한 글이 있는 것 같습니다. 찾은 글 자리에만 번역을 놓습니다([글자 블록 추가]로 나머지를 넣으세요)");
+                        }
+                    }
                     if (poly != null) shape = new Typeset.Poly(Typeset.Scale(poly, 1 - ts.Padding));
                 }
                 else if (frame?["box"]?["bounds"] is JsonObject bb && Num(bb["width"]) > 0)
                 {
                     var (bs, bc) = OurSx(b.Look?["transform"]) ?? (1, 0);
                     shape = new Typeset.Rect(Num(bb["x"]) * bs + bc, Num(bb["y"]), Num(bb["width"]) * bs, Num(bb["height"]));
+                }
+                else if (ghost && b.Box is { } gb)   // 아직 번역이 없어 틀도 없다: 넣으면 쓰게 될 말풍선 모양으로 센다
+                {
+                    var poly = b.Balloon != null ? Typeset.PathPolygon(await Koharu.BalloonOutline(K, b.Balloon, ct)) : null;
+                    shape = poly != null ? new Typeset.Poly(Typeset.Scale(Typeset.ClipSide(poly, gb), 1 - ts.Padding)) : new Typeset.Rect(gb.X, gb.Y, gb.W, gb.H);
                 }
                 if (shape == null) continue;   // 틀을 모르면 Koharu에 맡긴다
                 var item = new Typeset.Item { Id = b.Id, Balloon = b.InBalloon, Src = b.SrcSize, Text = text, Shape = shape,
@@ -1051,15 +1085,17 @@ public sealed class Pipeline
                 if (spacing != null)
                 {
                     (item.Sx, item.Track) = spacing(b.Id, item.File ?? (b.InBalloon ? ts.BalloonFile : ts.OtherFile), item.File != null ? item.FileIndex : 0);
-                    if (OurSx(b.Look?["transform"]) == null || (frame?["path"] is JsonObject && Typeset.MapPathX(d.Shapes[b.Id], 1, 0) == null))
+                    if (OurSx(b.Look?["transform"]) == null || (framed && Typeset.MapPathX(d.Shapes[b.Id], 1, 0) == null))
                         item.Sx = 1;
                 }
+                if (b.Box is { } sb && !d.KoharuFrames.Contains(b.Id) && OurSx(b.Look?["transform"]) != null) item.Center = (sb.X + sb.W / 2, sb.Y + sb.H / 2);
                 if (d.Directions.TryGetValue(b.Id, out var fd)) item.Force = fd == "vertical";
                 items.Add(item);
             }
             if (items.Count == 0) continue;
             foreach (var p in Typeset.Plan(items, d.Typeset, ts))
             {
+                if (!want.ContainsKey(p.Id)) continue;   // 크기 계산에만 센 기호 블록
                 want[p.Id] = p.Text;
                 _planned.Add(p.Id);
                 if (p.Vertical) _vertical.Add(p.Id);
@@ -1068,7 +1104,9 @@ public sealed class Pipeline
                 else if (d.TypesetSmall.Remove(p.Id)) dirty = true;
                 string dir = p.Vertical ? "vertical" : "horizontal";
                 var look = current[p.Id].Look!;
-                bool isPath = look["frame"]?["path"] is JsonObject;
+                // 말풍선 모양 안의 세로 글은 정한 자리(p.At)만 한 상자를 틀로 보내고, 가로로 돌아가면 말풍선 모양으로 되돌린다
+                bool isPath = look["frame"]?["path"] is JsonObject, ours = OurBox(current[p.Id]);
+                bool sameF = p.At != null ? ours && SameBox(ToBox(look["frame"]!["box"]!["bounds"]!), p.At) : !ours && !reshaped.Contains(p.Id);
                 var fr = look["frame"]?[isPath ? "path" : "box"];
                 var ch = look["style"]?["chars"];
                 // 장평은 글 층의 변형으로 먹인다(Koharu에 장평 값이 없음): 틀 가운데 cx를 지키며 가로만 Sx배, 틀은 거꾸로 늘려 쪽에서는 그대로 보이게 한다.
@@ -1079,16 +1117,26 @@ public sealed class Pipeline
                 double tc = Math.Round((1 - p.Sx) * cx, 2), trk = Math.Round(p.Track / p.Sx * 1000);
                 bool sameT = was == null || (Math.Abs(was.Value.Sx - p.Sx) < 1e-6 && Math.Abs(was.Value.C - tc) < 1);
                 double nowTrk = Num(ch?["tracking"]); if (double.IsNaN(nowTrk)) nowTrk = 0;
-                if (sameT && nowTrk == trk && Num(ch?["size"]) == p.Size && Str(ch?["family"]) == p.Family && Num(ch?["weight"]) == p.Weight
+                if (sameF && sameT && nowTrk == trk && Num(ch?["size"]) == p.Size && Str(ch?["family"]) == p.Family && Num(ch?["weight"]) == p.Weight
                     && Str(fr?["fit"]) == "none" && (!isPath || Num(fr?["inset"]) == 0) && Num(look["style"]?["line_height"]) == ts.LineHeight && Str(look["direction"]) == dir)
                     continue;   // 이미 그 모양
                 if (!d.KoharuLook.ContainsKey(p.Id)) { d.KoharuLook[p.Id] = look.ToJsonString(); dirty = true; }
-                var frameNew = isPath
+                string Mapped() => p.Sx == 1 ? d.Shapes[p.Id] : Typeset.MapPathX(d.Shapes[p.Id], 1 / p.Sx, -tc / p.Sx) ?? d.Shapes[p.Id];
+                if (p.At != null)   // 앞서 보낸 상자도 하나 남긴다: 쓰다가 멈추면 Koharu에는 그것이 있다
+                {
+                    d.VerticalBoxes[p.Id] = (ours ? new[] { ToBox(look["frame"]!["box"]!["bounds"]!) } : Array.Empty<Box>()).Append(p.At).ToList(); dirty = true;
+                }
+                var frameNew = p.At is { } at
+                    ? new JsonObject { ["box"] = new JsonObject { ["bounds"] = new JsonObject { ["x"] = at.X, ["y"] = at.Y, ["width"] = at.W, ["height"] = at.H }, ["fit"] = "none", ["anchor"] = "center" } }
+                    : isPath || ours
                     ? new JsonObject { ["path"] = new JsonObject { ["inset"] = 0, ["fit"] = "none", ["anchor"] = "center" } }
                     : new JsonObject { ["box"] = new JsonObject { ["fit"] = "none", ["anchor"] = "center" } };
-                if (!sameT)
+                // Koharu는 보낸 틀을 지금 틀에 합친 뒤 키가 하나인지 본다: 틀 종류를 바꿀 때는 앞의 것을 null로 지운다
+                if (p.At != null && isPath) frameNew["path"] = null;
+                if (p.At == null && ours) frameNew["box"] = null;
+                if (p.At == null && (!sameT || !sameF))
                 {
-                    if (isPath) frameNew["path"]!["path"] = p.Sx == 1 ? d.Shapes[p.Id] : Typeset.MapPathX(d.Shapes[p.Id], 1 / p.Sx, -tc / p.Sx);
+                    if (isPath || ours) frameNew["path"]!["path"] = Mapped();
                     else if (shapeP is Typeset.Rect r0) frameNew["box"]!["bounds"] = new JsonObject { ["x"] = Math.Round((r0.X - tc) / p.Sx, 2), ["y"] = r0.Y, ["width"] = Math.Round(r0.W / p.Sx, 2), ["height"] = r0.H };
                 }
                 ops.Add(new JsonObject
@@ -1411,7 +1459,7 @@ public sealed class Pipeline
     }
 
     /// <summary>남겨 둔 Koharu 모양으로 되돌리는 패치(없던 값은 null로 지워 Koharu 기본값으로).</summary>
-    static JsonObject RestoreLook(JsonNode? look, string? pagePath)
+    static JsonObject RestoreLook(JsonNode? look, string? pagePath, bool nowBox)
     {
         var st = look?["style"]; var fr = look?["frame"];
         var t = new JsonObject
@@ -1430,6 +1478,7 @@ public sealed class Pipeline
             t["frame"] = new JsonObject { ["path"] = new JsonObject { ["inset"] = p["inset"]?.DeepClone(), ["fit"] = p["fit"]?.DeepClone(), ["anchor"] = p["anchor"]?.DeepClone() } };
         else if (fr?["box"] is JsonObject bx)
             t["frame"] = new JsonObject { ["box"] = new JsonObject { ["fit"] = bx["fit"]?.DeepClone(), ["anchor"] = bx["anchor"]?.DeepClone() } };
+        if (nowBox && fr?["path"] is JsonObject) t["frame"]!["box"] = null;   // 세로 글 상자를 지우고 말풍선 틀로
         // 장평을 풀고 틀을 쪽 좌표로 되돌린다
         t["transform"] = look?["transform"]?.DeepClone() ?? Affine(1, 0);
         if (fr?["path"] is JsonObject && !string.IsNullOrEmpty(pagePath)) t["frame"]!["path"]!["path"] = pagePath;
@@ -1455,40 +1504,128 @@ public sealed class Pipeline
         Need.Data.TypesetFont = id; Need.Save();
     }
 
+    /// <summary>내보낸 결과. Folders는 나눠 쓴 하위 폴더 수(한 폴더에 썼으면 0), Note는 사용자에게 알릴 것.</summary>
+    public sealed record Exported(string Path, int Files, int Changed, int Folders, string? Note);
+
+    // ---------- 원본 압축 파일의 하위 폴더(SourceFolders.cs) ----------
+    string FoldersName => DataStore.ProjectDir(Need.Key) + "folders.json";
+
+    /// <summary>쪽 id → 원본 압축 파일에서 있던 하위 폴더. 폴더가 하나뿐인 원본이면 빈 표, 아직 알아내지 못했으면 null.</summary>
+    Dictionary<string, string>? Folders() => Store.Get<Dictionary<string, string>>(FoldersName);
+
+    /// <summary>쪽을 막 불러온 뒤에 부른다: 원본을 적어 두고, 압축 파일이면 쪽마다 있던 폴더를 적어 둔다. 알아내지 못해도 넘어간다(내보낼 때 다시 해 본다).</summary>
+    public async Task Imported(string source, CancellationToken ct)
+    {
+        if (Record is { } rec) { rec.Source = source; Store.PutProject(rec); }
+        if (!File.Exists(source) || !SourceFolders.IsArchive(source)) return;
+        try { await LearnFolders(source, false, ct); }
+        catch (Exception) when (!ct.IsCancellationRequested) { }
+    }
+
+    /// <summary>원본 압축 파일의 목록과 지금 쪽을 맞춰 쪽마다 있던 폴더를 적어 둔다. 못 하면 까닭. picked는 사용자가 고른 파일(폴더가 하나뿐이어도 이 프로젝트의 원본이 맞는지 본다).</summary>
+    async Task<string?> LearnFolders(string source, bool picked, CancellationToken ct)
+    {
+        List<SourceFolders.Member> members;
+        try { members = await Task.Run(() => SourceFolders.Read(source), ct); }
+        catch (Exception e) when (e is not OperationCanceledException) { return "원본 압축 파일의 목록을 읽지 못했습니다: " + e.Message; }
+        bool many = members.Select(m => m.Folder).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1;
+        var map = new Dictionary<string, string>();
+        if (many || picked)
+        {
+            Say("read", "원본의 폴더 구조와 맞추는 중");
+            var list = (await Koharu.Summary(K, ct)).PageList; var pages = new List<PageInfo>();
+            foreach (var pg in list) pages.Add((await Koharu.ReadPage(K, pages.Count, pg.id, ct)).page);
+            if (SourceFolders.Match(members, pages) is not { } found) return "쪽 수·이름·순서가 원본 압축 파일과 다릅니다";
+            if (many) map = found;
+        }
+        Store.Put(FoldersName, map);
+        return null;
+    }
+
+    /// <summary>이 프로젝트를 만든 원본 경로. 불러올 때 적은 것, 없으면 번들에 든 것, 모르면 빈 글.</summary>
+    string KnownSource() => Record?.Source is { Length: > 0 } s ? s : Bundles.Of(Store, Need.Key)?.Items.First(i => i.Key == Need.Key).Source ?? "";
+
+    /// <summary>
+    /// 내보내기 전에 원본 압축 파일을 사용자에게 물어야 하는지: "missing" 원본이 있던 자리에 없음, "unknown" 원본을 모르는데 떨어진 쪽끼리 이름이 같아
+    /// 여러 폴더가 합쳐진 것으로 보임, 빈 글이면 묻지 않는다.
+    /// </summary>
+    public string AskSource()
+    {
+        if (Folders() != null) return "";
+        if (KnownSource() is { Length: > 0 } src) return SourceFolders.IsArchive(src) && !File.Exists(src) && !Directory.Exists(src) ? "missing" : "";
+        var seen = new HashSet<string>(); var last = "";
+        foreach (var name in Need.Data.Pages.Select(p => p.Name).Where(n => n.Length > 0))
+        {
+            if (name != last && !seen.Add(name)) return "unknown";   // 이어진 같은 이름은 긴 그림을 나눈 쪽이다
+            last = name;
+        }
+        return "";
+    }
+
+    /// <summary>내보내기 전에 쪽마다 있던 폴더를 알아낸다. 한 폴더에 내보내게 되면 그 까닭. 사용자가 고른 파일이 이 프로젝트의 원본이 아니면 오류.</summary>
+    async Task<string?> FindFolders(string? picked, CancellationToken ct)
+    {
+        if (Folders() != null) return null;
+        var src = picked ?? KnownSource();
+        if (!SourceFolders.IsArchive(src) || !File.Exists(src)) return null;
+        await EnsureSame(ct);
+        if (await LearnFolders(src, picked != null, ct) is not { } why) return null;
+        if (picked != null) throw new InvalidOperationException("고른 압축 파일로 폴더 구조를 알 수 없어 내보내지 않았습니다. " + why);
+        return "하위 폴더로 나누지 못해 한 폴더에 내보냈습니다. " + why;
+    }
+
     /// <summary>
     /// JPG 내보내기. mode: "none" destRoot에 바로, "folder" destRoot 안에 프로젝트 이름 폴더를 만들어 그 안에, "zip" destRoot에 프로젝트 이름 zip 하나.
     /// 같은 이름의 폴더·파일이 있으면 이름 뒤에 _yyyy-MM-dd_HH-mm-ss를 붙인다. 내보내기 전에 반영부터 한다(바뀐 것이 없으면 0블록).
-    /// Koharu MCP는 프로젝트 이름을 주지 않으므로 projectsDir의 .khr 파일에서 프로젝트 id를 찾아 그 파일 이름을 쓴다.
+    /// 이름은 연결할 때 알아낸 .khr 파일 이름. 그 파일을 모르면 projectsDir의 .khr에서 프로젝트 id를 찾아 그 파일 이름을 쓴다.
+    /// 원본 압축 파일에 하위 폴더가 여럿이면 그 폴더 그대로 나눠 쓴다. source는 원본을 몰라 사용자가 고른 압축 파일(AskSource).
+    /// 바로 내보낼 때 그 하위 폴더에 이미 파일이 있으면(풀어 둔 원본일 수 있다) overwrite에 폴더 이름들을 주고 묻는다. false면 내보내지 않는다.
     /// </summary>
-    public async Task<(string Path, int Files, int Changed)> ExportProject(string destRoot, string mode, int quality, string projectsDir, CancellationToken ct)
+    public async Task<Exported> ExportProject(string destRoot, string mode, int quality, string projectsDir, CancellationToken ct, string? source = null, Func<IReadOnlyList<string>, bool>? overwrite = null)
     {
         if (mode is not ("none" or "folder" or "zip")) throw new ArgumentException("모르는 내보내기 방식: " + mode);
+        var note = await FindFolders(source, ct);
+        if (mode == "none" && overwrite != null && Folders() is { } map)
+        {
+            var used = map.Values.Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(f => Path.Combine(destRoot, f) is var d && Directory.Exists(d) && Directory.EnumerateFiles(d).Any()).ToList();
+            if (used.Count > 0 && !overwrite(used)) throw new InvalidOperationException("내보내지 않았습니다. 다른 폴더를 고르거나 저장 방식을 바꾸세요.");
+        }
         var (changed, _) = await Apply(ct);
-        if (mode == "none") return (destRoot, await ExportJpg(destRoot, quality, ct), changed);
+        async Task<Exported> Out(string path, string dir)
+        {
+            var (n, folders, loose) = await ExportJpg(dir, quality, ct);
+            if (loose > 0) note = $"원본 압축 파일에 없던 {loose}쪽은 하위 폴더 밖에 넣었습니다";
+            return new Exported(path, n, changed, folders, note);
+        }
+        if (mode == "none") return await Out(destRoot, destRoot);
         if (mode == "folder")
         {
-            var folder = ExportTarget(destRoot, projectsDir, Project?.Id ?? "", "");
-            return (folder, await ExportJpg(folder, quality, ct), changed);
+            var folder = ExportTarget(destRoot, projectsDir, Project?.Id ?? "", "", OpenName());
+            return await Out(folder, folder);
         }
-        var zip = ExportTarget(destRoot, projectsDir, Project?.Id ?? "", ".zip");
+        var zip = ExportTarget(destRoot, projectsDir, Project?.Id ?? "", ".zip", OpenName());
         var tmp = Path.Combine(Path.GetTempPath(), "Koharu-Manager-export-" + Guid.NewGuid().ToString("N"));
         try
         {
-            int n = await ExportJpg(tmp, quality, ct);
+            var done = await Out(zip, tmp);
             Say("export", "zip 파일 만드는 중");
             var part = zip + ".part";
             if (File.Exists(part)) File.Delete(part);
             System.IO.Compression.ZipFile.CreateFromDirectory(tmp, part, System.IO.Compression.CompressionLevel.Fastest, false);
             File.Move(part, zip);
-            return (zip, n, changed);
+            return done;
         }
         finally { try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }
 
+    /// <summary>연결한 프로젝트의 파일 이름(확장자 뺌). 파일 자리를 모르면 null. projects 폴더 밖(저장 폴더)에 있어도 안다.</summary>
+    string? OpenName() => Record is { File.Length: > 0 } r && System.IO.File.Exists(r.File) ? Path.GetFileNameWithoutExtension(r.File) : null;
+
     /// <summary>destRoot\프로젝트 이름+ext, 같은 이름의 폴더나 파일이 있으면 destRoot\프로젝트 이름_yyyy-MM-dd_HH-mm-ss+ext.</summary>
-    public static string ExportTarget(string destRoot, string projectsDir, string id, string ext)
+    public static string ExportTarget(string destRoot, string projectsDir, string id, string ext, string? known = null)
     {
-        var name = SafeName(FindProjectName(projectsDir, id) ?? "") is { Length: > 0 } nm ? nm : "프로젝트 " + (id.Length > 8 ? id[..8] : id);
+        var name = SafeName(known ?? FindProjectName(projectsDir, id) ?? "") is { Length: > 0 } nm ? nm : "프로젝트 " + (id.Length > 8 ? id[..8] : id);
         var path = Path.Combine(destRoot, name + ext);
         if (Directory.Exists(path) || File.Exists(path)) path = Path.Combine(destRoot, $"{name}_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{ext}");
         return path;
@@ -1502,22 +1639,28 @@ public sealed class Pipeline
     public static string? FindProjectFile(string projectsDir, string id)
     {
         if (string.IsNullOrEmpty(id) || !Directory.Exists(projectsDir)) return null;
-        var pat = System.Text.Encoding.ASCII.GetBytes(id);
         DateTime Last(FileInfo f) { var w = new FileInfo(f.FullName + "-wal"); return w.Exists && w.LastWriteTime > f.LastWriteTime ? w.LastWriteTime : f.LastWriteTime; }
         var hits = new List<FileInfo>();
         foreach (var f in new DirectoryInfo(projectsDir).GetFiles("*.khr"))
         {
             if (!f.Name.EndsWith(".khr", StringComparison.OrdinalIgnoreCase)) continue;   // "*.khr"은 .khr-wal도 고른다
-            try
-            {
-                // id는 project 표에 있어 파일 앞쪽(64KB 안)에 있다. 새 프로젝트는 아직 -wal에만 있을 수 있다.
-                if (FileHas(f.FullName, pat, 4L << 20) || (File.Exists(f.FullName + "-wal") && FileHas(f.FullName + "-wal", pat, long.MaxValue)))
-                    hits.Add(f);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            if (IsProject(f.FullName, id)) hits.Add(f);
         }
         return hits.OrderByDescending(Last).Select(h => h.FullName).FirstOrDefault();
+    }
+
+    /// <summary>이 .khr이 그 프로젝트인지: 글(프로젝트 id나 첫 쪽 id)이 파일 안에 있는지 본다. 읽지 못하면 false.</summary>
+    public static bool IsProject(string khr, string id)
+    {
+        if (string.IsNullOrEmpty(id)) return false;
+        var pat = System.Text.Encoding.ASCII.GetBytes(id);
+        try
+        {
+            // id는 project 표에 있어 파일 앞쪽(64KB 안)에 있다. 새 프로젝트는 아직 -wal에만 있을 수 있다.
+            return FileHas(khr, pat, 4L << 20) || (System.IO.File.Exists(khr + "-wal") && FileHas(khr + "-wal", pat, long.MaxValue));
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     static bool FileHas(string file, byte[] pat, long limit)
@@ -1546,22 +1689,47 @@ public sealed class Pipeline
         return t;
     }
 
-    /// <summary>아직 안 지운 블록의 글자를 지운 뒤 JPG로 내보낸다. 내보낸 파일 수.</summary>
-    public async Task<int> ExportJpg(string dest, int quality, CancellationToken ct)
+    /// <summary>
+    /// 아직 안 지운 블록의 글자를 지운 뒤 JPG로 내보낸다. 원본의 하위 폴더를 알면 폴더마다 코하루의 내보내기를 한 번씩 부른다
+    /// (한 번에 하나만 되고, 이름이 겹칠 때 붙는 -1은 부를 때마다 새로 센다). 내보낸 파일 수, 나눈 폴더 수, 원본에 없던 쪽 수.
+    /// </summary>
+    async Task<(int Files, int Folders, int Loose)> ExportJpg(string dest, int quality, CancellationToken ct)
     {
         var current = await Koharu.CurrentBlocks(K, Need.Data.Pages.Select(p => p.Id), ct);
         await CleanMissing(current, "export", ct);
-        Directory.CreateDirectory(dest);
-        Say("export", "JPG 내보내는 중");
-        var ans = await K.CallText("export", new JsonObject
+        async Task<int> One(string dir, IEnumerable<string>? pages)
         {
-            ["destination"] = dest,
-            ["format"] = new JsonObject { ["images"] = new JsonObject { ["jpeg"] = new JsonObject { ["quality"] = quality } } },
-        }, 1800, ct);
-        int n = 0;
-        try { n = (JsonNode.Parse(ans) as JsonArray)?.Count ?? 0; } catch { }
+            Directory.CreateDirectory(dir);
+            var args = new JsonObject
+            {
+                ["destination"] = dir,
+                ["format"] = new JsonObject { ["images"] = new JsonObject { ["jpeg"] = new JsonObject { ["quality"] = quality } } },
+            };
+            if (pages != null) args["pages"] = new JsonArray(pages.Select(p => (JsonNode)p).ToArray());
+            var ans = await K.CallText("export", args, 1800, ct);
+            try { return (JsonNode.Parse(ans) as JsonArray)?.Count ?? 0; } catch { return 0; }
+        }
+        int n = 0, folders = 0, loose = 0;
+        if (Folders() is { Count: > 0 } map)
+        {
+            var ids = (await Koharu.Summary(K, ct)).PageList.Select(p => p.id).ToList();
+            loose = ids.Count(id => !map.ContainsKey(id));
+            // 윈도는 폴더 이름의 대소문자를 가리지 않는다. 같은 폴더가 되는 것은 한 번에 내보내야 서로 덮어쓰지 않는다
+            var groups = ids.GroupBy(id => map.GetValueOrDefault(id, ""), StringComparer.OrdinalIgnoreCase).ToList();
+            folders = groups.Count(g => g.Key.Length > 0);
+            for (int i = 0; i < groups.Count; i++)
+            {
+                Say("export", $"JPG 내보내는 중 · 폴더 {i + 1}/{groups.Count}");
+                n += await One(Path.Combine(dest, groups[i].Key), groups[i]);
+            }
+        }
+        else
+        {
+            Say("export", "JPG 내보내는 중");
+            n = await One(dest, null);
+        }
         Say("export", $"내보내기 끝: {n}개");
-        return n;
+        return (n, folders, loose);
     }
 }
 

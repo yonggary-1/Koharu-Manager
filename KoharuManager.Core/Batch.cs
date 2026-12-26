@@ -32,6 +32,7 @@ public sealed class Batch
         _p.CheckModels();
         var todo = Bundles.Get(_store, bundleId).Items.Where(i => redo || i.State != "done").Select(i => i.Id).ToList();
         if (todo.Count == 0) throw new InvalidOperationException("번역할 파일이 없습니다. 파일을 넣거나 [끝난 파일도 다시 번역]을 켜세요");
+        if (Bundles.Get(_store, bundleId).Items.Any(i => todo.Contains(i.Id) && !File.Exists(i.File))) NewDir(null);   // 저장 폴더가 없어졌으면 시작하기 전에 알린다
         _p.Close();   // 열어 둔 프로젝트는 저장하고 닫는다
         int done = 0, openFails = 0;
         var errors = new List<string>(); string? warning = null;
@@ -44,7 +45,7 @@ public sealed class Batch
                 try
                 {
                     ct.ThrowIfCancellationRequested();
-                    await OpenItem(it, change => Set(bundleId, it.Id, change), false, ct);
+                    await OpenItem(it, change => Set(bundleId, it.Id, change), bundleId, ct);
                     openFails = 0;
                     await _p.EnsureSame(ct);
                     var stamp = Bundles.Stamp(Bundles.Get(_store, bundleId));
@@ -129,6 +130,7 @@ public sealed class Batch
     {
         var items = Bundles.Get(_store, bundleId).Items;
         if (items.Count == 0) throw new InvalidOperationException("번들에 파일이 없습니다");
+        if (items.Any(i => ReadAlready(i) == null && !File.Exists(i.File))) NewDir(null);
         _p.Close();   // 열어 둔 프로젝트는 저장하고 닫는다
         int files = 0, lines = 0, openFails = 0; bool opened = false;
         var errors = new List<string>(); string? warning = null; var text = new StringBuilder();
@@ -146,7 +148,7 @@ public sealed class Batch
                     {
                         opened = true;
                         it = Set(bundleId, it.Id, i => { i.State = "reading"; i.Error = ""; });
-                        await OpenItem(it, change => Set(bundleId, it.Id, change), false, ct);
+                        await OpenItem(it, change => Set(bundleId, it.Id, change), bundleId, ct);
                         openFails = 0;
                         await _p.EnsureSame(ct);
                         await _p.ReadSource(ct);
@@ -216,7 +218,7 @@ public sealed class Batch
         _p.Prefix = it.Name + " · ";
         try
         {
-            if (await OpenItem(it, change => { change(it); return it; }, true, ct)) return (_p.Project!, true, null);
+            if (await OpenItem(it, change => { change(it); return it; }, null, ct)) return (_p.Project!, true, null);
             await _p.EnsureSame(ct);
             var warn = await _p.StartAll(false, ct);
             return (await Koharu.Summary(_p.K, ct), false, warn);
@@ -230,7 +232,8 @@ public sealed class Batch
     {
         var it = Bundles.Get(_store, bundleId).Items.FirstOrDefault(i => i.Id == itemId) ?? throw new InvalidOperationException("번들에 없는 파일입니다");
         if (it.Key.Length == 0) throw new InvalidOperationException("아직 번역하지 않은 파일입니다. [배치 실행]을 먼저 하세요");
-        if (!File.Exists(it.File)) throw new InvalidOperationException("코하루에서 이 프로젝트가 삭제되었거나 이름이 바뀌었습니다: " + it.Name);
+        it = Refind(it, change => Set(bundleId, it.Id, change));
+        if (!File.Exists(it.File)) throw new InvalidOperationException("프로젝트 파일을 찾지 못했습니다. 지웠거나 다른 곳으로 옮겼거나 이름을 바꿨습니다: " + it.File);
         _p.Close();
         await OpenKhr(it, ct);
         return await _p.Connect(ct);
@@ -245,23 +248,30 @@ public sealed class Batch
 
     /// <summary>
     /// 파일의 코하루 프로젝트를 열고(없으면 만들고) 쪽이 없으면 불러온 뒤 매니저에 연결한다. set은 파일 정보를 고쳐 저장한다.
-    /// 이 파일의 것이 아닌 같은 이름의 프로젝트가 있으면 오류, openSame이면 그것을 연다. 그렇게 연 프로젝트에 쪽이 있었으면 true.
+    /// 이 파일의 것이 아닌 같은 이름의 프로젝트가 있으면 오류, 번들 없이 파일 하나만 번역할 때(bundleId가 null)는 그것을 연다. 그렇게 연 프로젝트에 쪽이 있었으면 true.
     /// </summary>
-    async Task<bool> OpenItem(BundleItem it, Func<Action<BundleItem>, BundleItem> set, bool openSame, CancellationToken ct)
+    async Task<bool> OpenItem(BundleItem it, Func<Action<BundleItem>, BundleItem> set, string? bundleId, CancellationToken ct)
     {
-        int pages; bool same = false;
+        int pages; bool same = false, openSame = bundleId == null;
+        it = Refind(it, set);
         if (it.File.Length > 0 && File.Exists(it.File)) pages = await Guard(() => OpenKhr(it, ct));
         else
         {
             if (!File.Exists(it.Source) && !Directory.Exists(it.Source)) throw new InvalidOperationException("원본을 찾지 못했습니다: " + it.Source);
-            var khr = Path.Combine(_p.ProjectsDir, it.Name + ".khr");
+            var dir = NewDir(bundleId);
+            var khr = Path.Combine(dir, it.Name + ".khr");
             // 여기 덧붙이면 남의 프로젝트에 쪽이 두 벌 들어간다
             same = File.Exists(khr);
-            if (same && !openSame) throw new InvalidOperationException("코하루에 같은 이름의 프로젝트가 이미 있어 건너뛰었습니다");
+            if (same && !openSame) throw new InvalidOperationException("같은 이름의 프로젝트가 이미 있어 건너뛰었습니다: " + khr);
+            // .khr만 지우고 남은 -wal에 새 프로젝트를 놓으면 옛 내용이 섞일 수 있다
+            if (!same && Sidecars.FirstOrDefault(x => File.Exists(khr + x)) is { } left) throw new InvalidOperationException("같은 이름의 예전 프로젝트에서 남은 파일이 있습니다. 옮기거나 지운 뒤 다시 하세요: " + khr + left);
+            // 코하루가 긴 경로를 여는지 알 수 없어, 윈도의 보통 한도(259자)를 넘으면 만들지 않는다
+            if (!SamePath(dir, _p.ProjectsDir) && (khr + Sidecars[0]).Length > 259) throw new InvalidOperationException("저장할 경로가 너무 깁니다. 더 짧은 저장 폴더를 고르거나 번들 이름을 줄이세요: " + khr);
             it = set(i => { i.File = khr; i.Key = ""; i.Pages = 0; });
             pages = await Guard(() => same ? OpenKhr(it, ct) : Create(it, ct));
         }
-        if (pages == 0)
+        bool import = pages == 0;
+        if (import)
         {
             Say?.Invoke("쪽 불러오는 중");
             var paths = new JsonArray(Bundles.ImportPaths(it).Select(p => (JsonNode)p).ToArray());
@@ -269,6 +279,7 @@ public sealed class Batch
         }
         var s = await _p.Connect(ct);
         set(i => { i.Key = s.Key; i.Pages = s.Pages; });
+        if (import) await _p.Imported(it.Source, ct);
         return same && pages > 0;
     }
 
@@ -278,8 +289,115 @@ public sealed class Batch
         catch (Exception e) when (e is not OperationCanceledException) { throw new OpenFailed(e.Message, e); }
     }
 
-    /// <summary>코하루를 끄고 이름만 맞춘 빈 zip으로 켜 새 프로젝트를 만든다. 쪽 수(늘 0)를 돌려준다.</summary>
+    /// <summary>코하루가 .khr 옆에 두는 파일. 코하루를 꺼도 -wal에 최신 내용이 남아 있으므로 늘 .khr과 함께 다닌다.</summary>
+    static readonly string[] Sidecars = { "-wal", "-shm" };
+
+    /// <summary>
+    /// 만들어 둔 프로젝트가 적어 둔 자리에 없으면 옮긴 곳을 찾아 고친다(같은 폴더, projects, 저장 폴더와 그 바로 아래 폴더).
+    /// 드라이브가 빠져 있으면 오류: 없어진 것으로 보고 새로 만들면 먼저 번역한 것과 연결이 끊긴다.
+    /// </summary>
+    BundleItem Refind(BundleItem it, Func<Action<BundleItem>, BundleItem> set)
+    {
+        if (it.File.Length == 0 || File.Exists(it.File) || it.Key.Length == 0) return it;   // 열쇠가 없으면 만들다 만 것
+        var known = _store.Project(it.Key)?.File ?? "";   // 코하루에서 열고 연결하면 여기에 새 자리가 적힌다
+        var found = File.Exists(known) ? known : Migrate.FindMoved(it.File, it.Key, it.Key, _p.ProjectsDir, _p.S.SaveDir);
+        if (found != null)
+        {
+            Say?.Invoke("적어 둔 자리에 없어 다른 곳에서 찾은 프로젝트를 씁니다: " + found);
+            return set(i => i.File = found);
+        }
+        // 드라이브 문자가 바뀌었을 수 있어 먼저 찾아 보고, 없을 때만 멈춘다
+        if (Migrate.DriveGone(it.File)) throw new InvalidOperationException("이 프로젝트를 저장한 드라이브가 연결되어 있지 않습니다. 연결한 뒤 다시 하거나, 프로젝트를 코하루에서 열고 [코하루 연결]을 누르세요: " + it.File);
+        return it;
+    }
+
+    /// <summary>
+    /// 새 프로젝트를 둘 폴더. 설정의 저장 폴더를 정했으면 그 안의 번들 이름 폴더(번들이 없으면 저장 폴더 바로 안), 아니면 코하루의 projects.
+    /// 저장 폴더가 없어졌으면(드라이브를 뺌) 새로 만들지 않고 오류. 이미 만든 프로젝트는 만든 자리에 그대로 둔다.
+    /// </summary>
+    string NewDir(string? bundleId)
+    {
+        var root = _p.S.SaveDir;
+        if (root.Length == 0) return _p.ProjectsDir;
+        if (Migrate.DriveGone(root)) throw new InvalidOperationException("저장 폴더가 있는 드라이브가 연결되어 있지 않습니다. 연결한 뒤 다시 하거나, 설정(⚙)의 [저장 폴더]에서 다시 고르세요: " + root);
+        if (!Directory.Exists(root)) throw new InvalidOperationException("저장 폴더를 찾지 못했습니다. 설정(⚙)의 [저장 폴더]에서 다시 고르세요: " + root);
+        return bundleId == null ? root : Path.Combine(root, Bundles.SafeName(Bundles.Get(_store, bundleId).Name));
+    }
+
+    /// <summary>
+    /// 저장 폴더로 쓸 수 있는지 보고 실제 경로를 돌려준다. 안 되면 까닭을 오류로 알린다.
+    /// SQLite의 WAL 방식(코하루 프로젝트)은 네트워크 파일 시스템을 지원하지 않는다. 링크 폴더(정션 등)는 실제 폴더로 바꾼다:
+    /// 코하루가 연 파일은 실제 경로로 확인하므로, 링크 경로로 적어 두면 같은 파일인지 알 수 없다.
+    /// </summary>
+    public static string CheckSaveDir(string dir)
+    {
+        if (!Path.IsPathFullyQualified(dir) || !Directory.Exists(dir)) throw new InvalidOperationException("폴더를 찾지 못했습니다: " + dir);
+        dir = OpenFiles.RealDir(dir);
+        if (dir.StartsWith(@"\\") || new DriveInfo(Path.GetPathRoot(dir)!).DriveType == DriveType.Network)
+            throw new InvalidOperationException("네트워크 드라이브(NAS)에는 저장할 수 없습니다. 코하루 프로젝트 파일의 저장 방식이 네트워크 드라이브를 지원하지 않습니다: " + dir);
+        try { using var f = new FileStream(Path.Combine(dir, Path.GetRandomFileName()), FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InvalidOperationException("이 폴더에는 파일을 만들 수 없습니다: " + dir); }
+        return dir;
+    }
+
+    static bool SamePath(string a, string b) => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>새 프로젝트를 it.File 자리에 만들고 코하루에서 연다. 쪽 수(늘 0)를 돌려준다.</summary>
     async Task<int> Create(BundleItem it, CancellationToken ct)
+    {
+        if (SamePath(Path.GetDirectoryName(it.File)!, _p.ProjectsDir)) return await CreateIn(it, ct);
+        // 코하루는 새 프로젝트를 projects 폴더에만 만든다(0.128.0 소스 library.rs). 다른 곳에 둘 때는 빈 프로젝트를 만들어 바로 옮기고 거기서 연다:
+        // 이름은 파일 이름에서만 오고, 여는 곳은 어디든 된다. projects에 있는 같은 이름의 프로젝트가 대신 열리지 않게 겹치지 않는 이름으로 만든다.
+        Directory.CreateDirectory(Path.GetDirectoryName(it.File)!);
+        var made = new BundleItem { Name = "새 프로젝트 " + Guid.NewGuid().ToString("N")[..8] };
+        made.File = Path.Combine(_p.ProjectsDir, made.Name + ".khr");
+        try
+        {
+            await CreateIn(made, ct);
+            Say?.Invoke("저장 폴더로 옮기는 중");
+            await KoharuApp.Close(TimeSpan.FromSeconds(60), ct);
+            MoveProject(made.File, it.File);
+        }
+        catch { await DropMade(made.File); throw; }
+        return await OpenKhr(it, ct);
+    }
+
+    /// <summary>꺼진 코하루의 프로젝트를 옮긴다. .khr을 맨 나중에 옮겨, 도중에 실패하면 옮긴 자리에 .khr이 생기지 않는다.</summary>
+    static void MoveProject(string from, string to)
+    {
+        var moved = new List<string>();
+        try
+        {
+            foreach (var x in Sidecars.Append(""))
+                if (File.Exists(from + x)) { File.Move(from + x, to + x); moved.Add(to + x); }
+        }
+        catch
+        {
+            foreach (var f in moved) try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+    }
+
+    /// <summary>옮기지 못했거나 멈췄을 때, 방금 만든 빈 프로젝트를 projects 폴더에서 치운다. 코하루가 그것을 열어 두었으면 먼저 끈다. 못 치워도 넘어간다.</summary>
+    static async Task DropMade(string file)
+    {
+        try
+        {
+            if (KoharuApp.IsRunning())
+            {
+                // 켜지는 도중에 멈췄으면 코하루가 이제 막 만들 참이다. 잠깐 기다려 본다
+                bool Held() => OpenFiles.KoharuHeldProjects().Contains(file, StringComparer.OrdinalIgnoreCase);
+                for (var until = DateTime.Now.AddSeconds(12); KoharuApp.IsRunning() && !Held(); await Task.Delay(500))
+                    if (DateTime.Now > until) return;
+                if (KoharuApp.IsRunning()) await KoharuApp.Close(TimeSpan.FromSeconds(20), CancellationToken.None);
+            }
+            foreach (var x in Sidecars.Append("")) File.Delete(file + x);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+    }
+
+    /// <summary>코하루를 끄고 이름만 맞춘 빈 zip으로 켜 projects 폴더에 새 프로젝트를 만든다. 쪽 수(늘 0)를 돌려준다.</summary>
+    async Task<int> CreateIn(BundleItem it, CancellationToken ct)
     {
         var dir = Path.Combine(DataStore.CacheRoot, "new");
         if (Directory.Exists(dir)) Directory.Delete(dir, true);

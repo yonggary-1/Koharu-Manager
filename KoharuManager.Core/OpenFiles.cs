@@ -75,6 +75,26 @@ public static class OpenFiles
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern uint GetFinalPathNameByHandle(IntPtr h, System.Text.StringBuilder buf, uint len, uint flags);
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    /// <summary>폴더의 실제 경로: 정션·심볼릭 링크·subst 드라이브를 풀고, 연결한 네트워크 드라이브는 \\서버\공유로 준다. 알아내지 못하면 받은 그대로.</summary>
+    public static string RealDir(string dir)
+    {
+        if (!OperatingSystem.IsWindows()) return dir;
+        var h = CreateFile(dir, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);   // 읽지 않고 이름만, 모두 공유, 있는 것만, 폴더 열기
+        if (h == new IntPtr(-1)) return dir;
+        try
+        {
+            var sb = new System.Text.StringBuilder(1024);
+            uint n = GetFinalPathNameByHandle(h, sb, (uint)sb.Capacity, 0);
+            return n == 0 || n >= sb.Capacity ? dir : Plain(sb.ToString());
+        }
+        finally { CloseHandle(h); }
+    }
+
+    static string Plain(string p) => p.StartsWith(@"\\?\UNC\") ? @"\\" + p[8..] : p.StartsWith(@"\\?\") ? p[4..] : p;
+
     /// <summary>koharu 프로세스들이 쥔 .khr 파일들(전체 경로). 못 물으면(또는 5초 안에 끝나지 않으면) 빈 목록.</summary>
     public static List<string> KoharuHeldProjects()
     {
@@ -121,9 +141,7 @@ public static class OpenFiles
                         sb.Clear();
                         uint n = GetFinalPathNameByHandle(dup, sb, (uint)sb.Capacity, 0);
                         if (n == 0 || n >= sb.Capacity) continue;
-                        var p = sb.ToString();
-                        if (p.StartsWith(@"\\?\UNC\")) p = @"\\" + p[8..];
-                        else if (p.StartsWith(@"\\?\")) p = p[4..];
+                        var p = Plain(sb.ToString());
                         if (p.EndsWith(".khr", StringComparison.OrdinalIgnoreCase)) res.Add(p);
                     }
                     finally { CloseHandle(dup); }

@@ -278,17 +278,21 @@ public static class Typeset
         public bool Cry;
         /// <summary>자동으로 정했다면 세로쓰기였을지(Force와 상관없이).</summary>
         internal bool AutoVertical;
+        /// <summary>원문 글자 상자의 가운데(쪽 좌표). 세로 글을 여기에 놓는다. 사용자가 Koharu에서 틀을 바꾼 블록은 비워 두고 틀 가운데를 쓴다.</summary>
+        public (double X, double Y)? Center;
         internal FontMetrics F = null!;
         internal int Size;
         internal Result? Res;
         internal bool Vertical;
+        /// <summary>세로 글을 놓을 자리(쪽 좌표 상자). 말풍선 모양 안에서 정한 것만 있다.</summary>
+        internal Box? At;
         /// <summary>가로로 놓을 때 쓴 크기 상한(원문 크기 시작값, 쪽 대사 기준 크기, 채우기 상한). 세로도 여기서 시작한다.</summary>
         internal int Cap;
     }
 
     public sealed record Result(int Splits, int Fragments, double Cost, List<string> Lines);
     /// <summary>Vertical: 세로쓰기(Text의 줄바꿈은 세로줄 나눔, 오른쪽 줄부터).</summary>
-    public sealed record Placed(string Id, string Text, int Size, string Family, bool Balloon, int Weight, bool Vertical = false, double Sx = 1, double Track = 0, bool AutoVertical = false);
+    public sealed record Placed(string Id, string Text, int Size, string Family, bool Balloon, int Weight, bool Vertical = false, double Sx = 1, double Track = 0, bool AutoVertical = false, Box? At = null);
 
     /// <summary>가로로 놓은 크기가 이보다 작으면 좁은 곳에 억지로 넣은 것으로 보고 세로쓰기로 바꾼다(사용자 기준 2026-12-17).</summary>
     public const int VerticalBelowSize = 40;
@@ -429,6 +433,44 @@ public static class Typeset
             if (pts.Count >= 3) pts = ClipHalf(pts, -1, 0, me.X + me.W + m);
         }
         return pts;
+    }
+
+    /// <summary>v 높이에서 다각형 안쪽인 구간들(왼쪽부터).</summary>
+    static List<(double Lo, double Hi)> Inside(List<(double U, double V)> pts, double v)
+    {
+        var xs = new List<double>();
+        for (int i = 0; i < pts.Count; i++)
+        {
+            var (u0, v0) = pts[i]; var (u1, v1) = pts[(i + 1) % pts.Count];
+            if ((v0 > v) != (v1 > v)) xs.Add(u0 + (v - v0) / (v1 - v0) * (u1 - u0));
+        }
+        xs.Sort();
+        var r = new List<(double, double)>();
+        for (int i = 0; i + 1 < xs.Count; i += 2) r.Add((xs[i], xs[i + 1]));
+        return r;
+    }
+
+    /// <summary>
+    /// 원문 글자 상자가 말풍선 한쪽에 쏠려 있고 반대쪽이 넓게 비었으면, 비어 보이는 쪽에 Koharu가 못 찾은 글이 있는 것으로 보고 잘라 낸다
+    /// (사용자 지적 2026-12-25 "설명해 줘": 말풍선의 네 줄 가운데 왼쪽 한 줄만 찾아, 번역이 말풍선 한가운데 원문 위에 겹침).
+    /// 세로로 긴 원문은 좌우, 가로로 긴 원문은 위아래만 본다. 자를 것이 없으면 받은 목록을 그대로 돌려준다.
+    /// </summary>
+    public static List<(double, double)> ClipSide(List<(double, double)> pts, Box b)
+    {
+        bool tall = b.H > b.W;
+        double start = tall ? b.Y : b.X, len = tall ? b.H : b.W, at = tall ? b.X : b.Y, wide = tall ? b.W : b.H;
+        List<(double U, double V)> q = pts.Select(p => tall ? (p.Item1, p.Item2) : (p.Item2, p.Item1)).ToList();
+        var lows = new List<double>(); var highs = new List<double>();
+        for (int i = 0; i < 5; i++)     // 꼬리 하나에 끌리지 않게 다섯 곳에서 재어 가운데값을 쓴다
+            foreach (var (lo, hi) in Inside(q, start + len * (0.1 + 0.2 * i)))
+                if (lo <= at + wide / 2 && at + wide / 2 <= hi) { lows.Add(lo); highs.Add(hi); }
+        if (lows.Count < 3) return pts;
+        double l = at - Median(lows), r = Median(highs) - at - wide, near = Math.Max(Math.Min(l, r), 0), far = Math.Max(l, r);
+        if (far <= wide * 0.9 || far <= near * 2.5 + 20) return pts;
+        double m = Math.Max(near, wide * 0.25), cut = l > r ? at - m : at + wide + m;
+        double sign = l > r ? 1 : -1;
+        var res = tall ? ClipHalf(pts, sign, 0, -sign * cut) : ClipHalf(pts, 0, sign, -sign * cut);
+        return res.Count >= 3 ? res : pts;
     }
 
     /// <summary>SVG 경로의 x 좌표만 a·x + c로 바꾼다(장평을 먹인 글 층의 틀). 절대 좌표 M·L·H·V·C·Q·Z가 아니면 null.</summary>
@@ -648,6 +690,130 @@ public static class Typeset
         return best;
     }
 
+    /// <summary>세로 글을 쪽 대사 크기(가운데값)의 몇 배까지 키울지. 원문 글자 크기가 더 크면 그 크기까지(사용자 지시 2026-12-25).</summary>
+    public const double VerticalTalk = 1.5;
+    /// <summary>글자 폭 가운데 실제로 잉크가 있는 몫. 세로줄이 말풍선 안에 드는지 볼 때 쓴다.</summary>
+    const double ColumnInk = 0.9;
+
+    /// <summary>낱말들을 n줄로 나누되 가장 긴 줄이 가장 짧게.</summary>
+    static List<string> Partition(string[] words, int n, Func<string, double> length)
+    {
+        int m = words.Length;
+        var best = new double[n + 1, m + 1]; var from = new int[n + 1, m + 1];
+        for (int k = 0; k <= n; k++) for (int j = 0; j <= m; j++) best[k, j] = double.MaxValue;
+        best[0, 0] = 0;
+        for (int k = 1; k <= n; k++)
+            for (int j = k; j <= m; j++)
+                for (int i = k - 1; i < j; i++)
+                {
+                    if (best[k - 1, i] == double.MaxValue) continue;
+                    double v = Math.Max(best[k - 1, i], length(string.Join(' ', words, i, j - i)));
+                    if (v < best[k, j]) (best[k, j], from[k, j]) = (v, i);
+                }
+        var lines = new List<string>();
+        for (int k = n, j = m; k > 0; j = from[k, j], k--) lines.Insert(0, string.Join(' ', words, from[k, j], j - from[k, j]));
+        return lines;
+    }
+
+    /// <summary>세로로 놓은 줄의 길이(글자 크기 1 기준). 점·쉼표·띄어쓰기는 글꼴의 가로 폭만큼, 나머지는 한 칸(실제 Koharu 그림에서 잰 것과 맞음).</summary>
+    static double ColumnLength(Item it, string s) => s.EnumerateRunes().Sum(r => r.Value is '.' or ',' or '·' or '・' or ' ' ? it.F.Advance(r.Value) : 1.0);
+
+    /// <summary>
+    /// 세로 글의 가운데(사용자 지시 2026-12-25 "위치와 크기를 별개로 계산해"): 원문 글자 상자의 가운데로 고정하고 글자 크기나 글 길이에 따라 옮기지 않는다.
+    /// 사용자가 Koharu에서 옮긴 틀처럼 원문 상자를 기준으로 삼지 않는 블록은 틀의 무게중심(꼬리에 끌리지 않음).
+    /// </summary>
+    static (double X, double Y) ColumnCenter(Item it)
+    {
+        if (it.Center is { } c) return c;
+        if (it.Shape is Rect r) return (r.X + r.W / 2, r.Y + r.H / 2);
+        var pts = ((Poly)it.Shape).Pts;
+        double area = 0, x = 0, y = 0;
+        for (int i = 0; i < pts.Count; i++)
+        {
+            var (ax, ay) = pts[i]; var (bx, by) = pts[(i + 1) % pts.Count]; double k = ax * by - bx * ay;
+            area += k; x += (ax + bx) * k; y += (ay + by) * k;
+        }
+        return Math.Abs(area) < 1 ? (pts.Average(p => p.X), pts.Average(p => p.Y)) : (x / (3 * area), y / (3 * area));
+    }
+
+    /// <summary>
+    /// 정한 자리만 한 상자. Koharu에 말풍선 모양 대신 이것을 틀로 보낸다: 말풍선 모양을 보내면 Koharu가 다시 재어
+    /// 가운데가 아닌 곳에 놓거나 줄을 더 끊는다(사용자 지적 "좋았어", "유카리스 킥!!!"). 글보다 반 칸 길게: 딱 맞으면 줄을 다시 끊을 수 있다.
+    /// </summary>
+    static Box ColumnBox(Item it, int size, List<string> lines, double lineHeight)
+    {
+        var (x, y) = ColumnCenter(it);
+        double w = Math.Ceiling(lines.Count * size * lineHeight) + 2, h = Math.Ceiling((lines.Max(l => ColumnLength(it, l)) + 0.5) * size);
+        return new Box { X = Math.Round(x - w / 2, 1), Y = Math.Round(y - h / 2, 1), W = w, H = h };
+    }
+
+    /// <summary>
+    /// 정한 자리에서 세로줄마다 글자 폭 전체가 말풍선 안에 드는 가장 큰 크기와 줄 나눔을 찾는다. 글을 키우는 데만 쓴다:
+    /// 넘친다고 줄이지 않는다(Koharu가 잡은 말풍선 모양은 실제보다 작을 때가 많다, 사용자 지적 2026-12-25).
+    /// 견주는 값: 크기 × 줄 하나 늘 때마다 0.93 × 한 글자 줄마다 0.85 × 낱말을 끊으면 0.8.
+    /// </summary>
+    static (int Size, Result R)? GrowColumns(Item it, Result old, int cap, int min, double lineHeight)
+    {
+        List<(double X, double Y)>? pts = it.Shape switch
+        {
+            Poly p => p.Pts,
+            Rect r => new() { (r.X + r.W * 0.02, r.Y + r.H * 0.03), (r.X + r.W * 0.98, r.Y + r.H * 0.03), (r.X + r.W * 0.98, r.Y + r.H * 0.97), (r.X + r.W * 0.02, r.Y + r.H * 0.97) },
+            _ => null,
+        };
+        if (pts == null || pts.Count < 3) return null;
+        static int Letters(string s) => s.EnumerateRunes().Count(r => Letter(r.Value));
+        static int Lone(List<string> lines)
+        {
+            if (lines.Count < 2) return 0;
+            int all = lines.Sum(Letters);
+            return all == 0 ? 0 : lines.Count(l => Letters(l) is var k && (k == 0 || (all > 4 && k <= 1)));
+        }
+        var cands = new List<(List<string> Lines, int Splits)>();
+        if (it.Text.Contains('\n'))    // 글에 줄바꿈을 직접 넣었으면 그대로
+            cands.Add((it.Text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList(), 0));
+        else
+        {
+            var words = it.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            for (int n = 1; n <= Math.Min(6, words.Length); n++) cands.Add((Partition(words, n, s => ColumnLength(it, s)), 0));
+        }
+        cands.Add((old.Lines, old.Splits));
+
+        var (gx, gy) = ColumnCenter(it);
+        List<(double U, double V)> turned = pts.Select(p => (p.Y, p.X)).ToList();
+        // 세로줄이 자리 가운데에서 위아래로 half씩 뻗어도 말풍선 안인지(줄 폭의 일곱 곳에서 잰다)
+        bool Holds(double x0, double x1, double half)
+        {
+            for (int i = 0; i < 7; i++)
+                if (!Inside(turned, x0 + (x1 - x0) * (0.02 + 0.16 * i)).Any(a => a.Lo <= gy - half && a.Hi >= gy + half)) return false;
+            return true;
+        }
+        bool Fits(double[] len, int size)
+        {
+            for (int i = 0; i < len.Length; i++)
+            {
+                double cx = gx + ((len.Length - 1) / 2.0 - i) * size * lineHeight;
+                if (!Holds(cx - size * ColumnInk / 2, cx + size * ColumnInk / 2, Math.Max(0, len[i] - 0.1) * size / 2)) return false;
+            }
+            return true;
+        }
+
+        (double Score, int Size, Result R)? win = null;
+        foreach (var (lines, splits) in cands)
+        {
+            if (lines.Count == 0) continue;
+            var len = lines.Select(l => ColumnLength(it, l)).ToArray(); int lone = Lone(lines);
+            double m = Math.Pow(0.93, lines.Count - 1) * Math.Pow(0.85, lone) * (splits > 0 ? 0.8 : 1);
+            for (int s = cap; s >= min; s--)
+            {
+                if (win != null && s * m <= win.Value.Score) break;
+                if (!Fits(len, s)) continue;
+                win = (s * m, s, new Result(splits, lone, 0, lines));
+                break;
+            }
+        }
+        return win is { } v ? (v.Size, v.R) : null;
+    }
+
     /// <summary>한 쪽의 블록들에 크기·줄바꿈을 정한다.</summary>
     public static List<Placed> Plan(IList<Item> items, string mode, TypesetSettings ts, bool vertical = true)
     {
@@ -731,7 +897,9 @@ public static class Typeset
         // 세로쓰기 전환. 원문 상자가 세로로 긴 블록은 가로와 세로를 같은 크기 상한(Cap, 적어도 시작 크기 하한 40)으로 놓아 보고 견준다(PrefersVertical, 사용자 기준 2026-12-23).
         // 가로로 놓은 결과가 좁은 곳에 억지로 넣은 꼴이면 상자 모양과 상관없이 세로로 다시 놓는다(NeedsVertical, 2026-12-17). 이때 세로가 더 작아지면 가로 그대로 둔다.
         // 손으로 방향을 정한 블록은 그 방향을 따른다(사용자 지시 2026-12-23).
-        // 세로로 정한 블록은 들어가는 한 원문 글자 크기까지 키운다(2026-12-23). 키우느라 끊김·조각·줄이 늘거나, 열이 글자 폭 전체에서 잰 말풍선 안쪽을 넘으면 키우지 않는다.
+        // 세로로 정한 블록은 자리와 크기를 따로 정한다(2026-12-25). 자리는 원문 글자 상자 가운데로 고정(ColumnBox). 크기는 들어가는 한 원문 글자 크기까지 키운 뒤(2026-12-23),
+        // 그 자리에서 더 키워도 말풍선 안이면 쪽 대사 크기의 VerticalTalk배까지 키운다(GrowColumns). 넘친다고 줄이지는 않는다. 원문 크기까지 키울 때는 키우느라 끊김·조각·줄이 늘거나, 열이 글자 폭 전체에서 잰 말풍선 안쪽을 넘으면 키우지 않는다.
+        double talk = Median(items.Where(i => i.Balloon && i.Res != null).Select(i => (double)i.Size));
         foreach (var it in items)
         {
             if (!vertical || it.Res == null) continue;
@@ -754,7 +922,9 @@ public static class Typeset
                 var r = LayoutAt(it, s, true, ts.LineHeight, true, whole: true);
                 if (r != null && r.Splits <= br.Splits && r.Fragments <= br.Fragments && r.Lines.Count <= br.Lines.Count) { (bs, br) = (s, r); break; }
             }
+            if (GrowColumns(it, br, Math.Max(full, (int)Math.Round(talk * VerticalTalk)), ts.MinSize, ts.LineHeight) is { } grown && grown.Size > bs) (bs, br) = grown;
             (it.Size, it.Res, it.Vertical) = (bs, br, true);
+            if (it.Shape is Poly) it.At = ColumnBox(it, bs, br.Lines, ts.LineHeight);
         }
 
         // 자간 벌리기: 크기는 그대로 두고, 낱말 끊김·조각이 늘거나 세로쓰기로 바꿀 꼴이 되면 벌리지 않는다.
@@ -769,7 +939,7 @@ public static class Typeset
         }
 
         return items.Select(it => new Placed(it.Id, it.Res != null ? string.Join("\n", it.Res.Lines) : it.Text, it.Size,
-            it.File != null ? it.Family! : it.Balloon ? ts.BalloonFamily : ts.OtherFamily, it.Balloon, it.File != null ? it.Weight : ts.Weight, it.Vertical, it.Vertical ? 1 : it.Sx, it.Vertical ? 0 : it.Track, it.AutoVertical)).ToList();
+            it.File != null ? it.Family! : it.Balloon ? ts.BalloonFamily : ts.OtherFamily, it.Balloon, it.File != null ? it.Weight : ts.Weight, it.Vertical, it.Vertical ? 1 : it.Sx, it.Vertical ? 0 : it.Track, it.AutoVertical, it.At)).ToList();
     }
 
     /// <summary>세로 글자가 가로보다 작아져도 세로로 놓는 한도(가로 크기에 대한 비율). 가로로 놓으면 낱말이 끊길 때만 쓴다.</summary>

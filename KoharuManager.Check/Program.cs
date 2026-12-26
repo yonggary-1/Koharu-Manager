@@ -461,8 +461,8 @@ foreach (var step in args.Skip(1).Where(a => !a.StartsWith("offline=")))
         {
             // 시험 export=<none|folder|zip>|<내보낼 폴더>|<프로젝트 폴더>
             var parts = ex[7..].Split('|');
-            var (ep, en, ec) = await pipe.ExportProject(parts[1], parts[0], 92, parts[2], ct);
-            T($"내보내기({parts[0]}): 반영 {ec}블록, {en}개 → {ep}");
+            var done = await pipe.ExportProject(parts[1], parts[0], 92, parts[2], ct);
+            T($"내보내기({parts[0]}): 반영 {done.Changed}블록, {done.Files}개, 폴더 {done.Folders}개 → {done.Path} {done.Note}");
             break;
         }
         case "apply":

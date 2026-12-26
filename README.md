@@ -12,14 +12,14 @@ The user interface is in Korean, and the translation prompts are written for Jap
 
 - **Compare up to three models.** Every text block shows the candidates side by side. Pick one or type your own. Blocks on which all models agree are folded into a single row.
 - **One-button batch.** Text detection, OCR, text removal and translation run in order.
-- **Lettering calculated outside Koharu.** Words are split before the text is made smaller, dialogue on a page is kept at a similar size, wide balloons are filled, and blocks drawn tall in the original switch to vertical text when that means fewer line breaks or larger letters. Exclamations and cries in tall blocks are always vertical. You can also switch each block, or a whole page at once, by hand.
+- **Lettering calculated outside Koharu.** Words are split before the text is made smaller, dialogue on a page is kept at a similar size, wide balloons are filled, and blocks drawn tall in the original switch to vertical text when that means fewer line breaks or larger letters. Exclamations and cries in tall blocks are always vertical. Vertical text is made as large as the balloon allows and centered where the original text was. You can also switch each block, or a whole page at once, by hand.
 - **Font matching.** Chooses an installed Korean font that resembles the original lettering, using the optional FontDNA model or the font chooser of an installed CarrotMangaTranslator.
 - **Glyph width and letter spacing** measured from the original text.
 - **Bundles and batch runs**: add folders, archives and PDFs to a bundle. For each one, Koharu Manager creates a Koharu project, translates it, saves it and moves on to the next. The bundle's glossary applies to every file in it, and can be made from the source text with one button.
 - **Translate one file**: pick an archive, PDF or image. Koharu Manager creates the Koharu project, translates it and opens the selection screen.
-- **Glossary and notes for each work**, automatic name consistency, sound effect skipping, and find and replace.
+- **Glossary and notes for each work**, automatic name consistency, sound effect skipping, and find and replace. Blocks that contain only punctuation are not translated unless you press **문장기호 번역**, which replaces the marks with ones used in Korean.
 - **Fix missed text.** Rescan a page with a different detection threshold, or draw a box around text that Koharu missed.
-- **Export** to JPG files, a folder or a ZIP file.
+- **Export** to JPG files, a folder or a ZIP file. If the original archive has several subfolders, the pages go back into the same folders.
 
 ## How it uses Koharu and CarrotMangaTranslator
 
@@ -95,7 +95,8 @@ If you change the original text, translation, writing direction or frames in Koh
    - **원문 내보내기** (export source text) saves the source text of every file in the bundle as one text file.
    - In LinguaGacha, make a glossary from that file and export it.
    - **용어집 불러오기** (import glossary) adds the exported `.json` to the bundle's glossary. If a term you already entered has a different translation, you are asked whether to replace it.
-4. Click **배치 실행** (run batch). For each file, a Koharu project is created, translated and written. Koharu is closed and started again along the way, and closed at the end, so do not use it meanwhile. A file is skipped if a Koharu project with the same name already exists.
+4. Click **배치 실행** (run batch). For each file, a Koharu project is created, translated and written. Koharu is closed and started again along the way, and closed at the end, so do not use it meanwhile. A file is skipped if a Koharu project with the same name already exists where it would be saved.
+   - Projects (`.khr`) are saved in Koharu's `projects` folder. To save them elsewhere, choose a folder in **설정 (⚙) → 저장 폴더** (settings, save folder); each bundle gets a folder with its name inside it. Network drives are not supported. When you move or copy a project, close Koharu first and keep the `.khr` and `.khr-wal` files together.
 5. Click **열기** (open) next to a finished file to choose its translations.
 
 To translate a single file, click the box under **파일 하나 번역** (translate one file) on the first screen to choose a file, or drag a file onto it, then click **번역** (translate).
